@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Example for a repository tracked with MathResearch Studio. Replace this paragraph with your own project rules.
+Example for a repository tracked with MathLedger. Replace this paragraph with your own project rules.
 
 ## MathResearch project records
 

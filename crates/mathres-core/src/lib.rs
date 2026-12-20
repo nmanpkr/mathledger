@@ -1,4 +1,4 @@
-//! Project model, storage, analysis and verification for MathResearch Studio.
+//! Project model, storage, analysis and verification for MathLedger.
 //!
 //! This crate has no UI dependency, performs no network access, and never invokes an LLM.
 

@@ -1,4 +1,4 @@
-/-! Synthetic demonstration file for MathResearch Studio. Uses core Lean only, no Mathlib. -/
+/-! Synthetic demonstration file for MathLedger. Uses core Lean only, no Mathlib. -/
 
 namespace CollatzDemo
 

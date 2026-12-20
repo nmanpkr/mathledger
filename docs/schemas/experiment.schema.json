@@ -65,7 +65,7 @@
       "default": ""
     },
     "reproduce": {
-      "description": "Instructions for a human. MathResearch Studio never executes them.",
+      "description": "Instructions for a human. MathLedger never executes them.",
       "type": "string",
       "default": ""
     },

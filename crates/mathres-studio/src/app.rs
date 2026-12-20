@@ -228,7 +228,7 @@ impl App {
         if let Some((t, ..)) = Tab::MAIN.iter().find(|(_, _, n)| n.eq_ignore_ascii_case(&p.manifest.preferences.default_tab)) {
             self.show_tab(t.clone());
         }
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{} — MathResearch Studio", p.manifest.title)));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{} — MathLedger", p.manifest.title)));
         self.session = Some(Session::open(p, ctx));
     }
     fn store_dock(&self) {
@@ -899,7 +899,7 @@ impl App {
             ui.vertical_centered(|ui| {
                 ui.set_max_width(620.0);
                 ui.add_space(ui.available_height() * 0.14);
-                ui.label(RichText::new("MathResearch Studio").family(theme::serif()).size(38.0).color(Color32::WHITE));
+                ui.label(RichText::new("MathLedger").family(theme::serif()).size(38.0).color(Color32::WHITE));
                 ui.weak("Records, proofs, dependencies and verification for mathematical research. Local files only.");
                 ui.add_space(24.0);
                 ui.horizontal(|ui| {
@@ -1454,7 +1454,7 @@ impl App {
                     }
                 });
                 ui.add_space(6.0);
-                ui.weak(format!("MathResearch Studio {} · works offline, sends nothing anywhere", env!("CARGO_PKG_VERSION")));
+                ui.weak(format!("MathLedger {} · works offline, sends nothing anywhere", env!("CARGO_PKG_VERSION")));
                 !ui.button("Close").clicked()
             }
         }

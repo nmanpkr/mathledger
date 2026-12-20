@@ -1,6 +1,6 @@
 # Synthetic demonstration project
 
-Open this directory in MathResearch Studio, or run `mathres status` here.
+Open this directory in MathLedger, or run `mathres status` here.
 
 All workflow data (statuses, tasks, journal entries, failed approaches) is **synthetic**. The statements
 are elementary or cited and were chosen to exercise every record type. Nothing here claims progress on

@@ -468,7 +468,7 @@ pub struct Experiment {
     pub environment: Map<String, Value>,
     pub results: String,
     pub limitations: String,
-    /// Instructions for a human. MathResearch Studio never executes them.
+    /// Instructions for a human. MathLedger never executes them.
     pub reproduce: String,
     pub records: Vec<String>,
     pub area: String,

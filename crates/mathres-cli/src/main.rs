@@ -12,7 +12,7 @@ use std::process::ExitCode;
 use std::sync::atomic::AtomicBool;
 
 #[derive(Parser)]
-#[command(name = "mathres", version, about = "Work with MathResearch Studio projects from the command line")]
+#[command(name = "mathres", version, about = "Work with MathLedger projects from the command line")]
 struct Cli {
     /// Project directory or manifest (default: search upward from the current directory)
     #[arg(short, long, global = true)]

@@ -1,4 +1,4 @@
-//! MathResearch Studio: native desktop interface over `mathres-core`.
+//! MathLedger: native desktop interface over `mathres-core`.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
@@ -26,7 +26,7 @@ fn main() -> eframe::Result {
     }
     tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into())).with_writer(std::io::stderr).init();
     let opts = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("MathResearch Studio").with_inner_size([1440.0, 900.0]).with_min_inner_size([800.0, 500.0]),
+        viewport: egui::ViewportBuilder::default().with_title("MathLedger").with_inner_size([1440.0, 900.0]).with_min_inner_size([800.0, 500.0]),
         ..Default::default()
     };
     eframe::run_native("mathres-studio", opts, Box::new(move |cc| Ok(Box::new(app::App::new(cc, arg.map(Into::into))))))

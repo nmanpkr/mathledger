@@ -2,7 +2,7 @@
   "schema_version": 1,
   "project_id": "00000000-0000-4000-8000-00000000de30",
   "title": "Shortcut Collatz map (synthetic demo)",
-  "description": "SYNTHETIC DEMONSTRATION DATA. The statements are elementary or well known, but statuses, tasks and journal entries were invented to show how MathResearch Studio works. This is not a research claim about the Collatz conjecture.",
+  "description": "SYNTHETIC DEMONSTRATION DATA. The statements are elementary or well known, but statuses, tasks and journal entries were invented to show how MathLedger works. This is not a research claim about the Collatz conjecture.",
   "objectives": [
     {
       "title": "Organise what is known about the shortcut Collatz map",
