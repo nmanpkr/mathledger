@@ -1100,7 +1100,7 @@ pub fn inspector(cx: &mut Cx, ui: &mut Ui) {
     if let Record::Node(n) = &*rec {
         ui.horizontal_wrapped(|ui| {
             let (t, i, l) = theme::node_label(n, d.an.unconditional(&id));
-            theme::badge(ui, t, i, &l);
+            theme::badge(ui, t, i, &l).on_hover_text(theme::node_status_help(n, d.an.unconditional(&id)));
             let f = ix.formal(n);
             theme::badge(ui, f.status.tone(), theme::formal_icon(f.status), &format!("Formal: {}", f.status.label())).on_hover_text(f.why);
             theme::badge(ui, n.review_status.tone(), "◉", &format!("Review: {}", n.review_status.label()));
@@ -1108,7 +1108,7 @@ pub fn inspector(cx: &mut Cx, ui: &mut Ui) {
                 theme::badge(ui, Tone::Gray, "⚑", n.workflow_status.label());
             }
             if let Some(r) = n.rigor {
-                theme::badge(ui, Tone::Purple, "∿", r.label());
+                theme::badge(ui, Tone::Purple, "∿", r.label()).on_hover_text(theme::rigor_help(r));
             }
             if d.an.idx(&id).is_some_and(|i| !d.an.prereqs[i].is_empty()) {
                 support_badge(ui, d.an.support_of(&id));
@@ -1266,8 +1266,8 @@ fn dep_row(cx: &mut Cx, ui: &mut Ui, ix: &Index, an: &Analysis, id: &str) {
     ui.horizontal(|ui| {
         match ix.node(id) {
             Some(n) => {
-                let (t, i, l) = theme::node_label(n, an.unconditional(id));
-                ui.label(RichText::new(i).color(theme::color(t))).on_hover_text(l);
+                let (t, i, _) = theme::node_label(n, an.unconditional(id));
+                ui.label(RichText::new(i).color(theme::color(t))).on_hover_text(theme::node_status_help(n, an.unconditional(id)));
             }
             None => {
                 ui.label(RichText::new("✖").color(theme::color(Tone::Red))).on_hover_text("missing record");

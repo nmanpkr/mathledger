@@ -861,9 +861,9 @@ impl App {
         let (ix, d) = (s.ix.clone(), s.d.clone());
         let focus = s.focus.clone();
         let acts = std::cell::RefCell::new(&mut self.acts);
-        let row = |ui: &mut Ui, id: &str, label: String, c: Color32| {
+        let row = |ui: &mut Ui, id: &str, label: String, c: Color32, tip: String| {
             let on = focus.as_deref() == Some(id);
-            let r = ui.add(egui::Button::selectable(on, RichText::new(label).color(if on { Color32::WHITE } else { c })).truncate()).on_hover_text(id);
+            let r = ui.add(egui::Button::selectable(on, RichText::new(label).color(if on { Color32::WHITE } else { c })).truncate()).on_hover_text(tip);
             if r.clicked() {
                 acts.borrow_mut().push(Act::Select(id.into()));
             }
@@ -872,8 +872,9 @@ impl App {
             }
         };
         let node = |ui: &mut Ui, n: &Node| {
-            let (t, i, _) = theme::node_label(n, d.an.unconditional(&n.id));
-            row(ui, &n.id, format!("{i} {}", n.title), theme::blend(theme::color(t), theme::TEXT, 0.45));
+            let unconditional = d.an.unconditional(&n.id);
+            let (t, i, _) = theme::node_label(n, unconditional);
+            row(ui, &n.id, format!("{i} {}", n.title), theme::blend(theme::color(t), theme::TEXT, 0.45), format!("{}\n{}", theme::node_status_help(n, unconditional), n.id));
         };
         const CAP: usize = 400;
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {

@@ -185,6 +185,40 @@ pub fn node_label(n: &Node, unconditional: bool) -> (Tone, &'static str, String)
     (tone, math_icon(n.math_status), l)
 }
 
+pub fn rigor_help(rigor: Rigor) -> &'static str {
+    match rigor {
+        Rigor::Heuristic => "Numerical observations support the result. A rigorous bound has not been recorded.",
+        Rigor::IntervalCertified => "The recorded computation uses interval bounds to certify its stated result.",
+        Rigor::ExactCertified => "The recorded computation certifies its stated result using exact arithmetic.",
+        Rigor::FormallyVerified => "The computation is recorded as formally verified. The Formal badge shows MathLedger’s current Lean evidence.",
+    }
+}
+
+pub fn node_status_help(n: &Node, unconditional: bool) -> String {
+    let meaning = match n.math_status {
+        MathStatus::Proved if n.kind.computational() => "This computational result is recorded as proved. The Formal badge tracks Lean verification separately.",
+        MathStatus::Proved => "The project records a complete mathematical proof. The Formal badge tracks Lean verification separately.",
+        MathStatus::Conditional => "The result depends on stated assumptions that remain to be established.",
+        MathStatus::Open if n.kind.foundational() => "This record supplies a definition, axiom, or hypothesis used elsewhere in the project.",
+        MathStatus::Open => "The question remains open.",
+        MathStatus::InProgress => "Work on this result is in progress.",
+        MathStatus::Partial => "Some of the stated result has been established.",
+        MathStatus::Disproved => "The claim has been disproved.",
+        MathStatus::FailedApproach => "The recorded approach failed. The target claim may still be open.",
+        MathStatus::Superseded => "A newer result replaces this record.",
+        MathStatus::Withdrawn => "The result was withdrawn.",
+    };
+    let mut text = format!("{}\n{meaning}", node_label(n, unconditional).2);
+    if let Some(rigor) = n.rigor.filter(|_| n.kind.computational()) {
+        text.push('\n');
+        text.push_str(rigor_help(rigor));
+    }
+    if n.math_status == MathStatus::Proved && !unconditional {
+        text.push_str("\nSome recorded prerequisites are still open.");
+    }
+    text
+}
+
 pub fn severity(s: Severity) -> (Color32, &'static str) {
     match s {
         Severity::Error => (color(Tone::Red), "✖ Error"),

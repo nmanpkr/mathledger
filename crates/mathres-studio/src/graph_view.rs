@@ -710,7 +710,9 @@ pub fn ui(cx: &mut Cx, ui: &mut Ui) {
             None => cx.acts.push(Act::NewNode(None, pointer.map(|p| to_world(p) - vec2(W, H) / 2.0).map(|p| [p.x, p.y]))),
         }
     }
-    if hover.is_none() {
+    if let Some(node) = hover.and_then(|i| ix.node(&g.model.ids[i])) {
+        resp.clone().on_hover_text_at_pointer(theme::node_status_help(node, an.unconditional(&node.id)));
+    } else if hover.is_none() {
         if let Some((_, k)) = near_edge.filter(|_| g.picked_edge.is_none()) {
             let e = &g.model.edges[k];
             let extra = match &e.link {
@@ -1020,12 +1022,12 @@ fn create_edge(cx: &mut Cx, from: &str, kind: EdgeKind, to: &str) {
 
 /// Shared by the inspector: short description of derived support.
 pub fn support_badge(ui: &mut Ui, s: Support) {
-    let (t, i) = match s {
-        Support::Unconditional => (Tone::Green, "✔"),
-        Support::Conditional => (Tone::Yellow, "◇"),
-        Support::Unresolved => (Tone::Yellow, "○"),
+    let (t, i, help) = match s {
+        Support::Unconditional => (Tone::Green, "✔", "The recorded prerequisite route is established."),
+        Support::Conditional => (Tone::Yellow, "◇", "The recorded prerequisite route relies on stated assumptions."),
+        Support::Unresolved => (Tone::Yellow, "○", "At least one required prerequisite remains unresolved on each recorded route."),
     };
-    theme::badge(ui, t, i, s.label());
+    theme::badge(ui, t, i, s.label()).on_hover_text(help);
 }
 
 #[cfg(test)]

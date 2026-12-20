@@ -62,8 +62,9 @@ fn record_row(cx: &mut Cx, ui: &mut Ui, id: &str) {
     ui.horizontal(|ui| {
         let (icon, c, title, tip) = match ix.get(id).map(|r| &**r) {
             Some(Record::Node(n)) => {
-                let (t, i, l) = theme::node_label(n, cx.s.an().unconditional(id));
-                (i, theme::color(t), n.title.clone(), format!("{l}\n{id}"))
+                let unconditional = cx.s.an().unconditional(id);
+                let (t, i, _) = theme::node_label(n, unconditional);
+                (i, theme::color(t), n.title.clone(), format!("{}\n{id}", theme::node_status_help(n, unconditional)))
             }
             Some(r) => ("·", theme::DIM, r.title(), id.into()),
             None => ("✖", theme::color(Tone::Red), format!("{id} (missing)"), id.into()),
@@ -385,8 +386,14 @@ pub fn library(cx: &mut Cx, ui: &mut Ui) {
                 };
                 row.col(|ui| lab(ui, RichText::new(&n.title)));
                 row.col(|ui| lab(ui, RichText::new(n.kind.label())));
-                row.col(|ui| lab(ui, RichText::new(format!("{i} {label}")).color(theme::color(t))));
-                row.col(|ui| lab(ui, RichText::new(format!("{} {}", theme::formal_icon(f.status), f.status.label())).color(theme::color(f.status.tone()))));
+                row.col(|ui| {
+                    ui.add(egui::Label::new(RichText::new(format!("{i} {label}")).color(theme::color(t))).selectable(false).truncate())
+                        .on_hover_text(theme::node_status_help(n, d.an.unconditional(&n.id)));
+                });
+                row.col(|ui| {
+                    ui.add(egui::Label::new(RichText::new(format!("{} {}", theme::formal_icon(f.status), f.status.label())).color(theme::color(f.status.tone()))).selectable(false).truncate())
+                        .on_hover_text(f.why);
+                });
                 row.col(|ui| lab(ui, RichText::new(&n.area)));
                 row.col(|ui| lab(ui, RichText::new(d.an.idx(&n.id).map_or(0, |i| d.an.downstream[i]).to_string())));
                 row.col(|ui| lab(ui, RichText::new(ix.entry(&n.id).map_or("", |e| e.modified_at()).get(..10).unwrap_or("")).color(theme::DIM)));
