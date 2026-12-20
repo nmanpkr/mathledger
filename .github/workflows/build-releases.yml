@@ -42,8 +42,18 @@ jobs:
       - name: Test workspace
         run: cargo +1.95.0 test --workspace --locked
 
-      - name: Build release binaries
-        run: cargo +1.95.0 build --release --workspace --locked
+      - name: Build Windows release binaries
+        if: runner.os == 'Windows'
+        shell: cmd
+        env:
+          RUSTUP_TOOLCHAIN: 1.95.0
+        run: call build.bat
+
+      - name: Build Linux release binaries
+        if: runner.os == 'Linux'
+        env:
+          RUSTUP_TOOLCHAIN: 1.95.0
+        run: sh ./build.sh
 
       - name: Package Windows binaries
         if: runner.os == 'Windows'

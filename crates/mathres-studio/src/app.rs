@@ -5,7 +5,7 @@ use crate::mathview::{Click, MathCache, Renderer};
 use crate::session::Session;
 use crate::{editor, theme, views};
 use eframe::egui::{self, vec2, Align, Align2, Button, Color32, Key, KeyboardShortcut, Layout, Modifiers, RichText, ScrollArea, Sense, TextEdit, Ui};
-use egui_dock::{DockArea, DockState, NodeIndex, SurfaceIndex};
+use egui_dock::{DockArea, DockState, NodeIndex, NodePath, SurfaceIndex, TabPath};
 use mathres_core::project::{self, AgentsFile};
 use mathres_core::validate::Severity;
 use mathres_core::*;
@@ -81,6 +81,7 @@ pub enum Act {
     Verify(Vec<String>),
     Handoff(Vec<String>),
     Source(String, Option<usize>),
+    InspectLeanLine(String, usize),
     Click(Click),
     CloseTab(Tab),
 }
@@ -287,6 +288,7 @@ impl App {
                                 continue;
                             }
                             s.select(&id.clone());
+                            self.v.lean_line = None;
                         }
                         Tab::Doc(rel) => {
                             if let Err(e) = s.edit_doc(rel) {
@@ -300,12 +302,14 @@ impl App {
                 }
                 Act::Select(id) => {
                     s.select(&id);
+                    self.v.lean_line = None;
                     if self.dock.find_tab(&Tab::Inspector).is_none() {
                         self.dock.main_surface_mut().split_right(NodeIndex::root(), 0.74, vec![Tab::Inspector]);
                     }
                 }
                 Act::ShowInGraph(id) => {
                     s.select(&id);
+                    self.v.lean_line = None;
                     self.v.graph.center_on = Some(id);
                     self.show_tab(Tab::Graph);
                 }
@@ -332,9 +336,26 @@ impl App {
                 }
                 Act::Source(rel, line) => {
                     self.v.goto_line = line.map(|l| (rel.clone(), l));
+                    self.v.lean_line = None;
                     self.show_tab(Tab::Source(rel));
                 }
-                Act::Click(Click::Record(id)) => s.select(&id),
+                Act::InspectLeanLine(rel, line) => {
+                    let source = self.dock.find_tab(&Tab::Source(rel.clone()));
+                    self.v.lean_line = Some((rel, line));
+                    match self.dock.find_tab(&Tab::Inspector) {
+                        None => {
+                            self.dock.main_surface_mut().split_right(NodeIndex::root(), 0.74, vec![Tab::Inspector]);
+                        }
+                        Some(path) if source.is_none_or(|source| source.node_path() != path.node_path()) => {
+                            let _ = self.dock.set_active_tab(path);
+                        }
+                        _ => {}
+                    }
+                }
+                Act::Click(Click::Record(id)) => {
+                    s.select(&id);
+                    self.v.lean_line = None;
+                }
                 Act::Click(Click::Url(u)) => {
                     // Links in project files are untrusted: show the target, never open it silently.
                     self.v.url = Some(u);
@@ -440,6 +461,7 @@ impl eframe::App for App {
 
 struct Viewer<'a> {
     cx: Cx<'a>,
+    tabs: Vec<(TabPath, Tab)>,
 }
 impl egui_dock::TabViewer for Viewer<'_> {
     type Tab = Tab;
@@ -488,7 +510,33 @@ impl egui_dock::TabViewer for Viewer<'_> {
             }
         });
     }
+    fn context_menu(&mut self, ui: &mut Ui, tab: &mut Tab, group: NodePath) {
+        let tabs: Vec<_> = self.tabs.iter().filter(|(path, _)| path.surface == group.surface && path.node == group.node).map(|(_, tab)| tab).collect();
+        let Some(index) = tabs.iter().position(|&candidate| candidate == tab) else { return };
+        let (left, right) = (&tabs[..index], &tabs[index + 1..]);
+        let mut closing = Vec::new();
+        if ui.add_enabled(!right.is_empty(), Button::new("Close Tabs to the Right")).clicked() {
+            closing.extend(right.iter().copied().cloned());
+        }
+        if ui.add_enabled(!left.is_empty(), Button::new("Close Tabs to the Left")).clicked() {
+            closing.extend(left.iter().copied().cloned());
+        }
+        if ui.add_enabled(tabs.len() > 1, Button::new("Close Other Tabs")).clicked() {
+            closing.extend(left.iter().chain(right).copied().cloned());
+        }
+        if !closing.is_empty() {
+            ui.close();
+            for mut candidate in closing {
+                if matches!(self.on_close(&mut candidate), egui_dock::tab_viewer::OnCloseResponse::Close) {
+                    self.cx.acts.push(Act::CloseTab(candidate));
+                }
+            }
+        }
+    }
     fn on_close(&mut self, t: &mut Tab) -> egui_dock::tab_viewer::OnCloseResponse {
+        if let Tab::Source(file) = t {
+            self.cx.v.lean_line.take_if(|(selected, _)| selected == file);
+        }
         // Closing a tab must never drop edits: keep the buffer (and the tab) if saving fails.
         let ok = match t {
             Tab::Record(id) => match self.cx.s.records.get(id) {
@@ -532,7 +580,8 @@ impl App {
         }
         let Some(s) = &mut self.session else { return };
         let style = theme::dock_style(ui.style());
-        let mut v = Viewer { cx: Cx { s, v: &mut self.v, math: &mut self.math, acts: &mut self.acts } };
+        let tabs = self.dock.iter_all_tabs().map(|(path, tab)| (path, tab.clone())).collect();
+        let mut v = Viewer { cx: Cx { s, v: &mut self.v, math: &mut self.math, acts: &mut self.acts }, tabs };
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG)).show(ui, |ui| {
             DockArea::new(&mut self.dock).style(style).show_leaf_collapse_buttons(false).show_leaf_close_all_buttons(false).show_inside(ui, &mut v);
         });
@@ -1295,6 +1344,9 @@ impl App {
                             ui.label("srcDir");
                             ui.add(TextEdit::singleline(&mut l.src_dir).desired_width(90.0));
                         });
+                        ui.label("Additional Lean import directories");
+                        ui.weak("Project-relative folders containing compiled .olean modules for verification in place.");
+                        editor::string_list(ui, "lean-import-dirs", &mut l.import_dirs, "e.g. formal/.lake/checks/lib/lean");
                     }
                     theme::section(ui, "Preferences");
                     let p = &mut m.preferences;

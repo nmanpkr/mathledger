@@ -6,6 +6,7 @@ use crate::fsx::{self, Error, Result};
 use crate::model::*;
 use crate::project::Project;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -193,6 +194,7 @@ const CONFIG_FILES: &[&str] = &["lean-toolchain", "lakefile.toml", "lakefile.lea
 pub fn fingerprint(p: &Project, source: &str) -> Result<BTreeMap<String, String>> {
     let cfg = p.manifest.lean.clone().unwrap_or_default();
     let (ws, src) = (workspace_rel(&cfg), src_root(&cfg));
+    let outside_source_root = !src.is_empty() && !source.starts_with(&format!("{src}/"));
     let mut out = BTreeMap::new();
     for f in CONFIG_FILES {
         let r = join(&ws, f);
@@ -209,9 +211,13 @@ pub fn fingerprint(p: &Project, source: &str) -> Result<BTreeMap<String, String>
         let text = fsx::read_text(&fsx::resolve(&p.root, &f)?, fsx::MAX_TEXT_BYTES)?;
         out.insert(f, fsx::hash(text.as_bytes()));
         for m in imports(&text) {
-            let r = join(&src, &format!("{}.lean", m.replace('.', "/")));
+            let module_file = format!("{}.lean", m.replace('.', "/"));
+            let r = join(&src, &module_file);
             if fsx::resolve(&p.root, &r).is_ok_and(|x| x.is_file()) {
                 todo.push(r);
+            }
+            if outside_source_root && fsx::resolve(&p.root, &module_file).is_ok_and(|x| x.is_file()) {
+                todo.push(module_file);
             }
         }
     }
@@ -222,8 +228,10 @@ pub fn fingerprint(p: &Project, source: &str) -> Result<BTreeMap<String, String>
 pub struct Plan {
     pub decls: Vec<String>,
     pub source_file: String,
-    /// None: a standalone file outside any Lake package.
+    /// None: check a temporary copy of the source directly.
     pub module: Option<String>,
+    pub lake: bool,
+    import_dirs: Vec<std::path::PathBuf>,
     /// Workspace relative to the project root ("" = root).
     pub workspace: String,
     pub toolchain: String,
@@ -234,10 +242,16 @@ pub struct Plan {
 impl Plan {
     /// Exactly what will be executed, for the approval prompt.
     pub fn commands(&self) -> Vec<String> {
-        match &self.module {
-            Some(m) => vec![format!("lake build {m}"), "lake env lean --json <check file>".into()],
-            None => vec!["lean --json <copy of source with #print axioms appended>".into()],
+        let mut commands = match (&self.module, self.lake) {
+            (Some(m), _) => vec![format!("lake build {m}"), "lake env lean --json <check file>".into()],
+            (None, true) => vec!["lake env lean --json <copy of source with #print axioms appended>".into()],
+            (None, false) => vec!["lean --json <copy of source with #print axioms appended>".into()],
+        };
+        if !self.import_dirs.is_empty() {
+            let dirs = self.import_dirs.iter().map(|dir| dir.display().to_string()).collect::<Vec<_>>();
+            commands.insert(0, format!("Additional LEAN_PATH directories: {}", dirs.join(", ")));
         }
+        commands
     }
 }
 
@@ -261,16 +275,36 @@ pub fn plan(p: &Project, source: &str, decls: &[String], records: BTreeMap<Strin
     let module = if lake {
         let root = src_root(&cfg);
         let rel = if root.is_empty() { Some(source) } else { source.strip_prefix(&format!("{root}/")) };
-        let m = rel
-            .and_then(|r| r.strip_suffix(".lean"))
-            .ok_or_else(|| Error::Invalid(format!("{source} is outside the Lean source directory `{root}`")))?
-            .replace('/', ".");
-        check_name(&m).map_err(|_| Error::Invalid(format!("`{m}` is not a plain module name")))?;
-        Some(m)
+        rel.and_then(|r| r.strip_suffix(".lean"))
+            .map(|r| {
+                let m = r.replace('/', ".");
+                check_name(&m).map_err(|_| Error::Invalid(format!("`{m}` is not a plain module name")))?;
+                Ok::<_, Error>(m)
+            })
+            .transpose()?
     } else {
         None
     };
-    Ok(Plan { decls: decls.to_vec(), source_file: source.into(), module, workspace: ws, toolchain, records })
+    let mut import_dirs = Vec::new();
+    if module.is_none() {
+        for rel in cfg.import_dirs.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            let dir = fsx::resolve(&p.root, rel)?;
+            if !dir.is_dir() {
+                return Err(Error::Invalid(format!("Lean import directory `{rel}` is missing. Check Project settings → Lean.")));
+            }
+            import_dirs.push(dir);
+        }
+    }
+    Ok(Plan { decls: decls.to_vec(), source_file: source.into(), module, lake, import_dirs, workspace: ws, toolchain, records })
+}
+
+fn import_path(plan: &Plan) -> Result<Option<OsString>> {
+    if plan.import_dirs.is_empty() {
+        return Ok(None);
+    }
+    let inherited = std::env::var_os("LEAN_PATH");
+    let paths = plan.import_dirs.iter().cloned().chain(inherited.as_ref().into_iter().flat_map(std::env::split_paths));
+    std::env::join_paths(paths).map(Some).map_err(|e| Error::Invalid(format!("Cannot set LEAN_PATH: {e}")))
 }
 
 struct Output {
@@ -451,7 +485,7 @@ fn check(
         plan.decls.iter().map(|d| (d.clone(), Finding { error: Some(msg.into()), ..Default::default() })).collect()
     };
     let mut text = String::new();
-    let lake = if let Some(m) = &plan.module {
+    if let Some(m) = &plan.module {
         log(&format!("$ lake build {m}"));
         let mut c = command("lake", dir);
         c.args(["build", m]);
@@ -462,12 +496,10 @@ fn check(
             return Ok((fail_all(&format!("`lake build {m}` failed")), output));
         }
         text += &format!("import {m}\n");
-        true
     } else {
         text += &fsx::read_text(&fsx::resolve(&p.root, &plan.source_file)?, fsx::MAX_TEXT_BYTES)?;
         text.push('\n');
-        false
-    };
+    }
     // Report commands sit on known lines, so results are matched by position, not by text that
     // the checked file itself could print.
     let mut at = BTreeMap::new();
@@ -480,15 +512,18 @@ fn check(
     }
     let file = tmp.join("MathresCheck.lean");
     std::fs::write(&file, &text).map_err(fsx::io(&file))?;
-    let mut c = if lake {
+    let mut c = if plan.lake {
         let mut c = command("lake", dir);
         c.args(["env", "lean"]);
         c
     } else {
         command("lean", dir)
     };
+    if let Some(paths) = import_path(plan)? {
+        c.env("LEAN_PATH", paths);
+    }
     c.arg("--json").arg(&file);
-    log(if lake { "$ lake env lean --json <check file>" } else { "$ lean --json <check file>" });
+    log(if plan.lake { "$ lake env lean --json <check file>" } else { "$ lean --json <check file>" });
     let o = exec(c, cancel, TIMEOUT, &mut |_| {})?;
 
     let mut found: BTreeMap<String, Finding> = BTreeMap::new();

@@ -32,6 +32,7 @@ pub struct Views {
     pub graph: GraphState,
     pub target: Option<String>,
     pub goto_line: Option<(String, usize)>,
+    pub lean_line: Option<(String, usize)>,
     pub url: Option<String>,
     pub handoff: HandoffView,
     library: Library,

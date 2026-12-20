@@ -87,6 +87,13 @@
         "src_dir": {
           "description": "Lake `srcDir` relative to the workspace, if not the workspace itself.",
           "type": "string"
+        },
+        "import_dirs": {
+          "description": "Extra directories containing compiled Lean imports, relative to the project root.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },

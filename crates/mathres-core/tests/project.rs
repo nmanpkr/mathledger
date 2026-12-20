@@ -701,6 +701,38 @@ fn statistics_are_plain_counts() {
 
 // --- Real Lean toolchain -------------------------------------------------------------------------
 
+#[test]
+fn outside_lake_file_uses_the_workspace_and_tracks_local_imports() {
+    let mut f = Fx::new();
+    f.p.manifest.lean = Some(LeanConfig { workspace: "formal".into(), ..Default::default() });
+    f.raw("formal/lakefile.toml", "name = \"demo\"\n");
+    f.raw("formal/Demo.lean", "def exampleValue := 1\n");
+    f.raw("experiments/Helper.lean", "import Demo\n");
+    let source = "experiments/Check.lean";
+    f.raw(source, "import experiments.Helper\ntheorem exampleProof : exampleValue = 1 := rfl\n");
+    let check = lean::plan(&f.p, source, &["exampleProof".into()], Default::default()).unwrap();
+    assert_eq!(check.workspace, "formal");
+    assert!(check.lake && check.module.is_none());
+    assert_eq!(check.commands(), ["lake env lean --json <copy of source with #print axioms appended>"]);
+    let before = lean::fingerprint(&f.p, source).unwrap();
+    assert!(before.contains_key("formal/Demo.lean"));
+    f.raw("experiments/Helper.lean", "import Demo\n-- changed since verification\n");
+    let after = lean::fingerprint(&f.p, source).unwrap();
+    assert_ne!(before["experiments/Helper.lean"], after["experiments/Helper.lean"]);
+
+    f.raw("formal/.lake/custom/lib/lean/experiments/.keep", "");
+    f.p.manifest.lean.as_mut().unwrap().import_dirs = vec!["formal/.lake/custom/lib/lean".into()];
+    let manifest = serde_json::to_string(&f.p.manifest).unwrap();
+    f.raw("project.mathres", &manifest);
+    let reopened = Project::open(&f.p.root).unwrap();
+    let check = lean::plan(&reopened, source, &["exampleProof".into()], Default::default()).unwrap();
+    assert!(check.commands()[0].contains("Additional LEAN_PATH directories"));
+    assert!(check.commands()[0].contains("custom"));
+
+    f.p.manifest.lean.as_mut().unwrap().import_dirs = vec!["../outside".into()];
+    assert!(lean::plan(&f.p, source, &["exampleProof".into()], Default::default()).is_err());
+}
+
 /// Run with `cargo test -- --ignored`. Needs `lean` and `lake` on PATH.
 #[test]
 #[ignore = "requires an installed Lean toolchain"]

@@ -215,6 +215,38 @@ fn verification_asks_first() {
 }
 
 #[test]
+fn clicking_a_lean_line_shows_its_declaration_in_the_inspector() {
+    let (_t, mut h) = demo();
+    let file = "lean/CollatzDemo/Basic.lean";
+    act(&mut h, Act::Source(file.into(), None));
+    h.get_by_label("Line 11").click();
+    h.run_steps(5);
+    assert!(h.query_by_label("Lean declaration").is_some());
+    assert!(h.query_by_label("theorem CollatzDemo.T_even").is_some());
+    assert!(h.query_by_label("no verification evidence").is_some());
+    assert!(!h.state().session.as_ref().unwrap().docs.contains_key(file));
+}
+
+#[test]
+fn tab_menu_closes_tabs_in_the_clicked_group() {
+    for (action, dashboard, library) in [
+        ("Close Tabs to the Right", true, false),
+        ("Close Tabs to the Left", false, true),
+        ("Close Other Tabs", false, false),
+    ] {
+        let (_t, mut h) = demo();
+        h.get_by_label("Dependency Graph").click_secondary();
+        h.run_steps(3);
+        h.get_by_label(action).click();
+        h.run_steps(5);
+        assert!(h.query_by_label("Dependency Graph").is_some(), "{action}");
+        assert_eq!(h.query_all_by_label("Dashboard").count(), 1 + usize::from(dashboard), "{action}");
+        assert_eq!(h.query_by_label("Mathematical Library").is_some(), library, "{action}");
+        assert!(h.query_by_label("Console").is_some(), "{action}");
+    }
+}
+
+#[test]
 fn palette_finds_and_opens_records() {
     let (_t, mut h) = demo();
     h.key_press_modifiers(Modifiers::COMMAND, Key::P);

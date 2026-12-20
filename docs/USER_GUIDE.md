@@ -6,6 +6,8 @@ The bar on the left opens the main tabs. Next to it is the explorer (records by 
 split and closed. The inspector shows the selected record, and the console shows file changes and Lean output. Each project remembers its
 arrangement, and *View → Workspace layout* saves named ones.
 
+Right-click a tab to close tabs to its left, to its right, or all other tabs in the same group.
+
 | Keys | Action |
 |---|---|
 | Ctrl+P | Command palette: commands, records, filters |
@@ -69,6 +71,14 @@ only if a complete proof from them is recorded.
 1. In *Project settings*, enable the Lean workspace.
 2. Add the declaration name to a record.
 3. Press *Verify*. The exact commands are shown, and nothing runs until you approve them.
+
+For a file outside the Lake source directory, *Verify* checks a temporary copy using the configured workspace's Lean
+environment. The original file stays in place. For imports outside Lake's build, compile the dependencies and add their
+output directories under **Project → Project settings… → Lean → Additional Lean import directories**.
+These paths are relative to the project root and are saved in `project.mathres`. Verification adds them to `LEAN_PATH`.
+
+Click a line in the read-only Lean viewer to see the nearest declaration, linked records, and saved verification details
+in the Inspector.
 
 Building a Lean project executes code from that project. Approve only projects you trust.
 

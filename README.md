@@ -27,8 +27,8 @@ sudo apt install build-essential pkg-config libxkbcommon-dev libwayland-dev libx
 For file dialogs, install `xdg-desktop-portal` and a portal backend for your desktop environment.
 
 ```sh
-cargo build --release --workspace --locked
-./target/release/mathres-studio examples/collatz-demo
+sh ./build.sh
+sh ./run.sh examples/collatz-demo
 ./target/release/mathres -p examples/collatz-demo validate
 ```
 
@@ -37,9 +37,12 @@ cargo build --release --workspace --locked
 Close the application before rebuilding so Cargo can replace the executable.
 
 ```powershell
-cargo build --release --workspace --locked
-.\target\release\mathres-studio.exe examples\collatz-demo
+.\build.bat
+.\run.bat examples\collatz-demo
 ```
+
+The build scripts compile the desktop app and CLI. The run scripts build the desktop app if needed and open it.
+Omit the project argument to open the start screen, or pass a project directory or `project.mathres` file.
 
 On either platform, you can install both programs on your `PATH`:
 

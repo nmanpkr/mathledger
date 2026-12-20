@@ -945,6 +945,9 @@ pub fn source(cx: &mut Cx, ui: &mut Ui, rel: &str) {
     let mark_key = key.with("mark");
     if let Some(g) = goto {
         ui.data_mut(|d| d.insert_temp(mark_key, g));
+        if matches!(lang, Lang::Lean) {
+            cx.acts.push(Act::InspectLeanLine(rel.into(), g));
+        }
     }
     let mark: usize = ui.data(|d| d.get_temp(mark_key)).unwrap_or(0);
     let mut sa = ScrollArea::both().auto_shrink(false);
@@ -954,7 +957,16 @@ pub fn source(cx: &mut Cx, ui: &mut Ui, rel: &str) {
     ui.spacing_mut().item_spacing.y = 0.0;
     sa.show_rows(ui, h, lines.len(), |ui, r| {
         for i in r {
-            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width().max(lines[i].chars().count() as f32 * 8.5 + 60.0), h), egui::Sense::hover());
+            let size = vec2(ui.available_width().max(lines[i].chars().count() as f32 * 8.5 + 60.0), h);
+            let lean = matches!(lang, Lang::Lean);
+            let (rect, response) = ui.allocate_exact_size(size, if lean { egui::Sense::click() } else { egui::Sense::hover() });
+            if lean {
+                response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, i + 1 == mark, format!("Line {}", i + 1)));
+                if response.clicked() {
+                    ui.data_mut(|d| d.insert_temp(mark_key, i + 1));
+                    cx.acts.push(Act::InspectLeanLine(rel.into(), i + 1));
+                }
+            }
             if i + 1 == mark {
                 ui.painter().rect_filled(rect, 0.0, Color32::from_rgb(0x2c, 0x3a, 0x4f));
             }
@@ -966,6 +978,34 @@ pub fn source(cx: &mut Cx, ui: &mut Ui, rel: &str) {
 }
 
 // --- Inspector ------------------------------------------------------------------------------------------
+
+fn lean_line_inspector(cx: &mut Cx, ui: &mut Ui, file: &str, line: usize) {
+    ui.heading("Lean declaration");
+    ui.monospace(format!("{file}:{line}"));
+    if ui.small_button("Back to record").clicked() {
+        cx.v.lean_line = None;
+    }
+    let ix = cx.s.ix.clone();
+    let symbol = ix.sources.get(file).and_then(|s| s.symbols.as_ref()).and_then(|symbols| symbols.iter().rev().find(|s| s.line <= line));
+    let Some(symbol) = symbol else {
+        ui.weak("Select a line within a Lean declaration to inspect it.");
+        return;
+    };
+    ui.monospace(format!("{} {}", symbol.kind, symbol.name));
+    let formal = ix.decl_status(&symbol.name);
+    theme::badge(ui, formal.status.tone(), theme::formal_icon(formal.status), formal.status.label());
+    ui.label(&formal.why);
+
+    for node in ix.nodes().filter(|n| n.lean.iter().any(|link| link.decl() == symbol.name && link.file().is_none_or(|f| f == file))) {
+        if ui.link(&node.title).clicked() {
+            cx.acts.push(Act::Select(node.id.clone()));
+        }
+    }
+    if let Some((result, _)) = ix.evidence(&symbol.name).into_iter().find(|(result, signed)| *signed && result.source_file == file) {
+        ui.separator();
+        evidence(cx, ui, result);
+    }
+}
 
 pub fn evidence(cx: &mut Cx, ui: &mut Ui, e: &Evidence) {
     let ok = cx.s.ix.entry(&e.id).is_some_and(|x| x.attested);
@@ -1015,6 +1055,10 @@ pub fn evidence(cx: &mut Cx, ui: &mut Ui, e: &Evidence) {
 }
 
 pub fn inspector(cx: &mut Cx, ui: &mut Ui) {
+    if let Some((file, line)) = cx.v.lean_line.clone() {
+        lean_line_inspector(cx, ui, &file, line);
+        return;
+    }
     let Some(id) = cx.s.focus.clone() else {
         ui.weak("Select a record to see its statement, proof, dependencies and evidence.");
         return;

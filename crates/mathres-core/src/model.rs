@@ -971,6 +971,9 @@ pub struct LeanConfig {
     /// Lake `srcDir` relative to the workspace, if not the workspace itself.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub src_dir: String,
+    /// Extra directories containing compiled Lean imports, relative to the project root.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub import_dirs: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
