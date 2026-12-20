@@ -1202,8 +1202,20 @@ pub fn references(cx: &mut Cx, ui: &mut Ui) {
     }
 }
 
+pub const MILESTONE_TAG: &str = "milestone";
+
+pub fn milestones(cx: &mut Cx, ui: &mut Ui) {
+    ui.horizontal(|ui| {
+        heading(ui, "Project milestones");
+        if ui.button("+ New milestone").clicked() {
+            cx.acts.push(Act::NewMilestone);
+        }
+    });
+    journal_entries(cx, ui, true);
+}
+
 pub fn journal(cx: &mut Cx, ui: &mut Ui) {
-    let (ix, d) = (cx.s.ix.clone(), cx.s.d.clone());
+    let d = cx.s.d.clone();
     ui.horizontal(|ui| {
         heading(ui, "Research journal");
         ui.selectable_value(&mut cx.v.journal_events, false, "Entries");
@@ -1225,10 +1237,21 @@ pub fn journal(cx: &mut Cx, ui: &mut Ui) {
         }
         return;
     }
-    let mut v: Vec<&JournalEntry> = ix.records().filter_map(|r| if let Record::Journal(x) = &**r { Some(x) } else { None }).collect();
-    v.sort_by(|a, b| b.at.cmp(&a.at));
+    journal_entries(cx, ui, false);
+}
+
+fn journal_entries(cx: &mut Cx, ui: &mut Ui, milestones_only: bool) {
+    let ix = cx.s.ix.clone();
+    let mut v: Vec<&JournalEntry> = ix
+        .records()
+        .filter_map(|r| match &**r {
+            Record::Journal(entry) if !milestones_only || entry.tags.iter().any(|tag| tag == MILESTONE_TAG) => Some(entry),
+            _ => None,
+        })
+        .collect();
+    v.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.id.cmp(&b.id)));
     if v.is_empty() {
-        ui.weak("No entries yet.");
+        ui.weak(if milestones_only { "No milestones yet." } else { "No entries yet." });
     }
     for j in v.iter().take(200) {
         theme::section(ui, &format!("{}  {}", j.at.get(..10).unwrap_or(&j.at), j.title));

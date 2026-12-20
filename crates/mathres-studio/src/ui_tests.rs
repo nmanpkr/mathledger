@@ -215,6 +215,44 @@ fn verification_asks_first() {
 }
 
 #[test]
+fn project_markdown_links_open_inside_the_app() {
+    let (t, mut h) = demo();
+    let folder = t.path().join("notes");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("linked.md"), "# Linked research note").unwrap();
+    act(&mut h, Act::Click(crate::mathview::Click::Url("notes/linked.md".into())));
+    let s = h.state().session.as_ref().unwrap();
+    assert_eq!(s.docs["notes/linked.md"].draft, "# Linked research note");
+    assert!(h.query_by_label("External link").is_none());
+
+    act(&mut h, Act::Click(crate::mathview::Click::Url("../outside.md".into())));
+    assert!(!h.state().session.as_ref().unwrap().docs.contains_key("../outside.md"));
+    act(&mut h, Act::Click(crate::mathview::Click::Url("https://example.com".into())));
+    assert!(h.query_by_label("External link").is_some());
+}
+
+#[test]
+fn milestones_toolbar_creates_a_tagged_journal_entry() {
+    let (t, mut h) = demo();
+    h.get_by_label("Milestones").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("No milestones yet.").is_some());
+    h.get_by_label("+ New milestone").click();
+    h.run_steps(4);
+    let Some(Dialog::New { title, milestone: true, .. }) = &mut h.state_mut().dialog else { panic!("New milestone opens its creation dialog") };
+    *title = "A research milestone".into();
+    h.run_steps(2);
+    h.get_by_label("Create").click();
+    h.run_steps(5);
+
+    let file = t.path().join(".mathres/journal/note-a-research-milestone.json");
+    let entry: JournalEntry = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    assert_eq!(entry.tags, [crate::views::MILESTONE_TAG]);
+    act(&mut h, Act::Open(Tab::Milestones));
+    assert!(h.query_by_label(&format!("{}  {}", &entry.at[..10], entry.title)).is_some());
+}
+
+#[test]
 fn clicking_a_lean_line_shows_its_declaration_in_the_inspector() {
     let (_t, mut h) = demo();
     let file = "lean/CollatzDemo/Basic.lean";

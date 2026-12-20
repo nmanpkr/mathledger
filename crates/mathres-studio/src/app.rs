@@ -27,6 +27,7 @@ pub enum Tab {
     Experiments,
     References,
     Journal,
+    Milestones,
     History,
     Verification,
     Diagnostics,
@@ -50,6 +51,7 @@ impl Tab {
         (Tab::Experiments, "∿", "Experiments"),
         (Tab::References, "❝", "References"),
         (Tab::Journal, "✎", "Journal"),
+        (Tab::Milestones, "◆", "Milestones"),
         (Tab::Verification, "✔", "Verification"),
         (Tab::Diagnostics, "⚠", "Diagnostics"),
         (Tab::Handoff, "⇪", "Handoff"),
@@ -77,6 +79,7 @@ pub enum Act {
     Frontier(String),
     NewNode(Option<NodeType>, Option<[f32; 2]>),
     New(RecordKind),
+    NewMilestone,
     AskDelete(Vec<String>),
     Verify(Vec<String>),
     Handoff(Vec<String>),
@@ -135,7 +138,7 @@ pub(crate) enum Dialog {
     NewProject { dir: String, title: String, desc: String },
     Agents,
     Migrate(Box<Project>),
-    New { kind: RecordKind, ty: NodeType, title: String, id: String, pos: Option<[f32; 2]>, from: String, to: String, edge: EdgeKind },
+    New { kind: RecordKind, ty: NodeType, title: String, id: String, pos: Option<[f32; 2]>, from: String, to: String, edge: EdgeKind, milestone: bool },
     Delete(Vec<String>),
     Verify(Vec<lean::Plan>, Vec<String>),
     Settings(Box<Manifest>, String),
@@ -319,6 +322,12 @@ impl App {
                 }
                 Act::NewNode(ty, pos) => self.new_dialog(RecordKind::Node, ty, pos),
                 Act::New(k) => self.new_dialog(k, None, None),
+                Act::NewMilestone => {
+                    self.new_dialog(RecordKind::Journal, None, None);
+                    if let Some(Dialog::New { milestone, .. }) = &mut self.dialog {
+                        *milestone = true;
+                    }
+                }
                 Act::AskDelete(v) => self.dialog = Some(Dialog::Delete(v)),
                 Act::Verify(ids) => {
                     let (plans, problems) = verify::plans(&s.p, &s.ix, &ids);
@@ -357,8 +366,26 @@ impl App {
                     self.v.lean_line = None;
                 }
                 Act::Click(Click::Url(u)) => {
-                    // Links in project files are untrusted: show the target, never open it silently.
-                    self.v.url = Some(u);
+                    if u.contains(':') || u.starts_with("//") {
+                        // External links in project files are untrusted: show the target before opening.
+                        self.v.url = Some(u);
+                        continue;
+                    }
+                    let path = u.split('#').next().unwrap_or_default().replace('\\', "/");
+                    let rel = path.trim_start_matches("./");
+                    if !mathres_core::fsx::resolve(&s.p.root, rel).is_ok_and(|path| path.is_file()) {
+                        s.toast(format!("Cannot open project link: {u}"), true);
+                        continue;
+                    }
+                    if rel.ends_with(".md") {
+                        match s.edit_doc(rel) {
+                            Ok(()) => self.show_tab(Tab::Doc(rel.into())),
+                            Err(e) => s.toast(format!("{rel}: {e}"), true),
+                        }
+                    } else {
+                        self.v.lean_line = None;
+                        self.show_tab(Tab::Source(rel.into()));
+                    }
                 }
                 Act::CloseTab(t) => {
                     if let Some(p) = self.dock.find_tab(&t) {
@@ -370,7 +397,7 @@ impl App {
     }
 
     fn new_dialog(&mut self, kind: RecordKind, ty: Option<NodeType>, pos: Option<[f32; 2]>) {
-        self.dialog = Some(Dialog::New { kind, ty: ty.unwrap_or_default(), title: String::new(), id: String::new(), pos, from: String::new(), to: String::new(), edge: EdgeKind::RelatedTo });
+        self.dialog = Some(Dialog::New { kind, ty: ty.unwrap_or_default(), title: String::new(), id: String::new(), pos, from: String::new(), to: String::new(), edge: EdgeKind::RelatedTo, milestone: false });
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
@@ -502,6 +529,7 @@ impl egui_dock::TabViewer for Viewer<'_> {
                         Tab::Experiments => views::experiments(cx, ui),
                         Tab::References => views::references(cx, ui),
                         Tab::Journal => views::journal(cx, ui),
+                        Tab::Milestones => views::milestones(cx, ui),
                         Tab::History => views::history(cx, ui),
                         Tab::Verification => views::verification(cx, ui),
                         _ => editor::inspector(cx, ui),
@@ -1187,9 +1215,9 @@ impl App {
                     None => true,
                 }
             }
-            Dialog::New { kind, ty, title, id, pos, from, to, edge } => {
+            Dialog::New { kind, ty, title, id, pos, from, to, edge, milestone } => {
                 let Some(s) = &mut self.session else { return false };
-                ui.heading(format!("New {}", kind.label().to_lowercase()));
+                ui.heading(if *milestone { "New milestone".into() } else { format!("New {}", kind.label().to_lowercase()) });
                 if *kind == RecordKind::Edge {
                     ui.label("From (record id)");
                     ui.text_edit_singleline(from);
@@ -1239,7 +1267,10 @@ impl App {
                             RecordKind::Task => Record::Task(Task { id: id.clone(), title, created, ..Default::default() }),
                             RecordKind::Experiment => Record::Experiment(Experiment { id: id.clone(), title, created, ..Default::default() }),
                             RecordKind::Reference => Record::Reference(Reference { id: id.clone(), title, created, ..Default::default() }),
-                            RecordKind::Journal => Record::Journal(JournalEntry { id: id.clone(), title, at: created, ..Default::default() }),
+                            RecordKind::Journal => {
+                                let tags = if *milestone { vec![views::MILESTONE_TAG.into()] } else { Vec::new() };
+                                Record::Journal(JournalEntry { id: id.clone(), title, at: created, tags, ..Default::default() })
+                            }
                             _ => Record::Edge(Edge { id: id.clone(), from: from.clone(), kind: *edge, to: to.clone(), created, ..Default::default() }),
                         };
                         if s.create(r) {

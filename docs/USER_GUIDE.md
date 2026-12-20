@@ -43,6 +43,12 @@ routes, and short dashes are research relations without logical force.
 - *Focus* shows only the neighbourhood of the selection. The filter uses the same syntax as search.
 - Use the *View* menu to keep several named views with their own positions and filters.
 
+## Milestones
+
+Open **Milestones** in the left toolbar for dated research highlights and links to the underlying records.
+**+ New milestone** creates a journal entry with the `milestone` tag. Add that tag to any existing journal entry
+to include it in the Milestones tab.
+
 ## Writing proofs
 
 A record form and its typeset preview sit side by side. Longer proofs live in `.mathres/proofs/<id>.md`; *Write proof* creates the file
