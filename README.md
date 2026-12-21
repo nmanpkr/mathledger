@@ -77,7 +77,7 @@ Commit `project.mathres` and `.mathres/` to version control and ignore `.mathres
 
 The **Build release archives** workflow runs on pushes to `main` and can also be started manually from **Actions**.
 It tests and builds the workspace on Windows and Ubuntu, then uploads a Windows x64 ZIP and a Linux x64
-`.tar.gz`. Each archive contains the desktop app and the CLI. The Linux build targets Ubuntu 22.04 or compatible x64 systems.
+`.tar.gz`. Each archive contains the desktop app, the CLI, and both license texts. The Linux build targets Ubuntu 22.04 or compatible x64 systems.
 
 Download the artifacts from the workflow run, extract the release archives from the artifact downloads, and attach
 the ZIP and `.tar.gz` to a GitHub release for the commit that produced them.
@@ -93,3 +93,12 @@ Tests that run real Lean are skipped by default:
 ```text
 cargo test --workspace --locked -- --include-ignored --skip large_project
 ```
+
+## Contributors
+
+- [nmanpkr](https://github.com/nmanpkr)
+- Anthropic Claude and OpenAI Codex contributed to development through AI-assisted coding and documentation.
+
+## License
+
+MathLedger is available under the [MIT License](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your option.

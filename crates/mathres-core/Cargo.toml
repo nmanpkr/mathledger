@@ -2,6 +2,7 @@
 name = "mathres-core"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 publish = false
 description = "UI-independent project model, storage, analysis and verification for MathResearch Studio"
 

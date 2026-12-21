@@ -51,13 +51,13 @@ jobs:
         run: |
           .\target\release\mathres.exe -p examples/collatz-demo validate
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Compress-Archive -LiteralPath target/release/mathres.exe,target/release/mathres-studio.exe -DestinationPath $env:ARCHIVE
+          Compress-Archive -LiteralPath target/release/mathres.exe,target/release/mathres-studio.exe,LICENSE-MIT,LICENSE-APACHE -DestinationPath $env:ARCHIVE
 
       - name: Package Linux binaries
         if: runner.os == 'Linux'
         run: |
           ./target/release/mathres -p examples/collatz-demo validate
-          tar -czf "$ARCHIVE" -C target/release mathres mathres-studio
+          tar -czf "$ARCHIVE" -C target/release mathres mathres-studio -C "$PWD" LICENSE-MIT LICENSE-APACHE
 
       - uses: actions/upload-artifact@v7
         with:
