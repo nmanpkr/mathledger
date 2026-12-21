@@ -1,5 +1,26 @@
 # User guide
 
+## AI Handoff task queue
+
+In **AI Handoff → Task queue**, create a task with its title, objective, relevant paths,
+constraints, and acceptance criteria. **Publish task** puts it in Ready and saves Markdown
+under `agent-tasks/`. **Copy agent prompt** gives you a prompt to share when you choose.
+Use **Context handoff** to return to the existing export workflow.
+Choose **Create task from handoff** there to prefill a task title and attach the current context.
+Add the objective and acceptance criteria, then publish when the task is ready for pickup.
+
+Choose a task to review its updates or change its status. The app refreshes CLI updates
+while the queue is open. Completing from the app asks you to confirm the acceptance
+criteria. **Update project AGENTS.md** refreshes the managed MathLedger instructions in an
+existing project.
+
+## Counterexamples
+
+Use **Counterexample** in a claim’s Inspector to start a candidate with that claim linked.
+In the **Counterexample workbench**, add any other target claims and record the candidate
+object, why the hypotheses hold, and the calculation that breaks the conclusion. The candidate
+appears in the targets’ research links and obligations. Recording it does not update their status.
+
 ## The window
 
 The bar on the left opens the main tabs. Next to it is the explorer (records by type or area) or search. Tabs can be dragged,
@@ -49,6 +70,44 @@ Open **Milestones** in the left toolbar for dated research highlights and links 
 **+ New milestone** creates a journal entry with the `milestone` tag. Add that tag to any existing journal entry
 to include it in the Milestones tab.
 
+## Runs and daily activity
+
+Open **Runs**, choose **New run**, enter a title and optional description, then choose **Start run**.
+Use **Log update** to record work as it happens. Use **Branch from here** on an earlier event to track
+a new approach. An update can link an existing record by ID. Select an earlier run from the run
+picker to review its timeline. **Stop run** closes the log. Lean checks and external agents have
+their own execution controls.
+
+**Daily Activity** shows run starts, stops, and updates across the project on the selected local
+calendar date. Click a run title to open its timeline. While either view is open, CLI updates appear
+within about a second. For shared runs, give the agent the run ID displayed in the desktop app.
+
+Fill in **Wrap-up** before stopping to record the outcome, outstanding work, and where to pick up.
+Use **Create from update** to turn a timeline entry into a journal note, task, open lemma,
+failed approach, or experiment. **Open source update** in the Inspector jumps back to its origin.
+When logging an update, list **Changed record IDs** to attribute those specific edits to the run.
+Review those reports and records created from updates under **Changes attributed to this run**.
+On a stopped run, **Start follow-up** can use that next step as the new run description. An update
+can also name the record that blocks it. **Unlocks** surfaces parked updates whose blocker has
+become established and shows newly ready routes after you set a readiness checkpoint.
+Use **Compare against** in Unlocks to select the start of a recorded run. Under
+**Support weakened**, expand **Earlier dependency path** to see a recorded path
+to a prerequisite whose support dropped, including withdrawn or removed results.
+Use `mathres summary --target RESULT_ID --json` to give an agent the result's unlocks,
+recorded relationships, and possible leads ranked by shared terms. Add `--since-run RUN_ID`
+for a comparison against the beginning of that run.
+Use **View → Compare Checkpoints** to compare saved claims, dependencies, proofs and status with
+another checkpoint or with the current project.
+Expand **Compare Git commits** there to see record fields, dependency changes and attached
+proof changes between two committed states. MathLedger reads the commit contents without
+switching branches or checking either commit out.
+Open a result’s **Frontier** and expand **Compare proof routes** to compare two live strategies.
+The view shows shared assumptions and obligations above the two routes, including nested choices
+and the verification status of required Lean-linked results.
+Under **Unlocks → Possible applications**, propose a connection between a result and a potential
+target with your rationale. A proposal is a research relation. Use **Mark explored** to record
+that it was investigated, or **Adopt as proof dependency** once the target’s proof uses the result.
+
 ## Writing proofs
 
 A record form and its typeset preview sit side by side. Longer proofs live in `.mathres/proofs/<id>.md`; *Write proof* creates the file
@@ -57,6 +116,58 @@ automatic equation numbers, `\label` and `\eqref`, tables, code, and `[[record-i
 source with the reason.
 
 Autosave runs after the pause set in *Project settings*; 0 turns it off.
+
+Choose **Insert Math**, or start a query such as **[sum** in a Markdown field. The picker searches
+templates, project notation, and records by name. Project notation expands to TeX, and a project
+record inserts a link. Matching records with math in their statements also preview their first
+displayed equation, or their first inline formula. Choose **Insert formula** to copy its TeX.
+Use Tab to move through template fields. Define notation in
+**Project settings → Project notation**. Give an entry a record ID to connect it to the Inspector.
+
+In a prose reading tab, select text and right-click **Find related to selection**. Search can
+also start from a rendered paragraph or equation. Results show shared terms from project records
+and text files. Click a highlighted project name to inspect it.
+Right-click a rendered formula or selected passage and choose **Look up notation** to see
+matching project symbols and open their linked definitions.
+In an editor, **Paste Lean notation** converts common Lean symbols to editable TeX and
+previews the result before insertion. If a formula fails to render, use the diagnostic to
+select it in the editor. A missing closing brace can be repaired when the resulting formula parses.
+Use **Create proof-gap task** from the reading tab’s context menu to save the selected passage
+or current line as an actionable task. The task’s source link finds the excerpt again if it moves.
+
+Edit a **Reference** and choose **+ Annotation** to record a page, theorem, or equation. Add a
+direct URL when one is available. **Copy annotation link** gives you a Markdown link that opens
+the saved annotation from a proof. **Export bibliography** in References saves a BibTeX file
+from the project’s references, preserving supplied entries and generating entries from metadata
+where needed.
+
+## Share a project
+
+Open **Project → Share Project** and select **Required files only**, **Everything**, or pick
+specific files and folders. Required files show what depends on them. Choose a folder or ZIP
+destination outside the source project, then **Stage and scan**. The app checks that the staged
+project opens and shows potential credentials and files that need manual review. Exclude optional
+files and stage the selection again as needed. The bundle contains the MathLedger project and
+its selected research files. Lean validation still needs the configured toolchain and dependencies.
+
+Use **Reproduction recipe** on a mathematical record or experiment to record a command,
+working directory, expected output, and input files. Share Project collects those inputs
+and writes the recipes, experiment parameters and seeds, and Lean verification commands into
+the bundle’s guide. The guide is included in the privacy scan.
+
+For in-app replay, add the executable and each argument as separate rows in the experiment’s
+recipe. Open **Experiments → Experiment replay**, review the command and working directory, then
+choose **Run this command**. Replay history records input hashes, parameters, seeds, output
+hashes, small text previews, and logs. Compare a replay with another replay or its own before
+state. The program runs in the recorded working directory and can write to the project.
+
+Expand **Review an incoming bundle** in Share Project and select an exported project folder
+or a ZIP created by MathLedger. The comparison shows local-only,
+incoming-only, and changed records with side-by-side field values and attached-proof change
+markers. Apply an incoming record individually from its expanded comparison. MathLedger
+checks both versions again and copies attached proof text to its own file. Linked files
+that are new come with the record. To replace a differing local linked file, select the
+replacement checkbox for that file first. Apply missing referenced records first.
 
 ## When files change underneath you
 
@@ -101,3 +212,8 @@ from this tab.
 
 Choose records, depth, detail and a size limit, then copy or export the text. Save a checkpoint to include only later changes
 next time. The token figure is characters divided by four, a rough guide. Nothing is sent anywhere.
+## Manuscript
+
+Open **Project → Manuscript** to assemble a paper. Add sections in Markdown, select ledger records by ID or from the current selection, and add project-relative PNG, JPEG, or PDF figures. Records can include their attached proofs. Reorder the items and save the outline to keep editing it later.
+
+Choose an export location and a new folder name, then select **Export LaTeX**. The folder contains `manuscript.tex`, any cited references in `references.bib`, and copies of the figures. Included record links become LaTeX cross-references. Equation labels are scoped to their section or record.

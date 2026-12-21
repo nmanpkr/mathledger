@@ -13,6 +13,7 @@ derived data**.
 | `.mathres/proofs/<id>.md` | proof of record `<id>` (Markdown + LaTeX, linked automatically) |
 | `.mathres/edges/<id>.json` | typed relation that is not a plain dependency |
 | `.mathres/tasks/<id>.json` | research task |
+| `.mathres/runs/<id>.json` | research run and its timeline, updated through `mathres run` or the desktop app |
 | `.mathres/experiments/<id>.json` | computational experiment |
 | `.mathres/references/<id>.json` | bibliographic reference |
 | `.mathres/journal/<id>.json` | note, decision or interpretation written by a researcher |
@@ -29,6 +30,26 @@ derived data**.
 5. If a file changed since you read it, re-read it and reapply your change. Never overwrite blindly.
 6. Never delete failed approaches. Mark them `failed_approach` and fill in `failure`.
 7. Run `mathres validate --json` when done, if the CLI is available.
+
+## Research runs
+
+A run records what happened during a working session. Use the assigned run when there is one.
+Run and event IDs are returned by the CLI. Replace the example IDs with the actual output.
+
+```sh
+mathres run list --json
+mathres run start --title "Check the tail bound" --description "Try a direct estimate and inspect the Lean lemma" --json
+mathres run log RUN_ID --title "Direct estimate stalls" --detail "Need a uniform constant" --actor "Agent name" --json
+mathres run log RUN_ID --parent EVENT_ID --title "Try the existing lemma" --record lem-tail-bound --actor "Agent name"
+mathres run stop RUN_ID
+```
+
+Use a repeatable `--changed-record ID` to attribute actual record edits to the update.
+
+Log useful updates while working. Use `mathres run show RUN_ID --json` to find an earlier event ID
+in the same run. Stop a run you started when you wrap up, or stop a shared run when asked.
+The desktop timeline and daily activity read these files. Keep mathematical results and task status
+in their existing records. Use the CLI to update the run so its writes serialize with the desktop app.
 
 ## Mathematical record
 
@@ -106,6 +127,10 @@ Editing the source, its local imports, or the toolchain makes evidence stale.
 (default), `interval_certified`, `exact_certified` or `formally_verified`; a heuristic one cannot be `proved`.
 
 ## Edge
+
+For a possible application, record a `related_to` edge from the potential target to the
+result it might use. Set `x_possible_application` to `proposed` and explain the connection in
+`note`. MathLedger's Unlocks view can mark it explored or adopt it once the proof uses the result.
 
 `{"id": "e-thm-a-gen-lem-b", "from": "thm-a", "kind": "generalizes", "to": "lem-b"}` reads
 "thm-a generalizes lem-b". All four fields are required.

@@ -25,8 +25,11 @@ ratex-render = { version = "0.1.16", features = ["embed-fonts"] }
 ratex-types = "0.1.16"
 ratex-katex-fonts = "0.1.16"
 rfd = "0.18"
+tempfile = "3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 egui_kittest = { version = "0.38", features = ["eframe", "snapshot", "wgpu"] }
-tempfile = "3"

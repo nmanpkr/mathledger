@@ -44,9 +44,9 @@ fn line(ui: &mut Ui, label: &str, v: &mut String) {
     ui.label(RichText::new(label).color(theme::DIM).size(12.0));
     ui.add(TextEdit::singleline(v).desired_width(f32::INFINITY));
 }
-fn area(ui: &mut Ui, label: &str, v: &mut String, rows: usize) {
+fn area(cx: &Cx, ui: &mut Ui, label: &str, v: &mut String, rows: usize) {
     ui.label(RichText::new(label).color(theme::DIM).size(12.0));
-    code_edit(ui, v, rows, ui.available_width());
+    code_edit(cx.s, ui, v, rows, ui.available_width());
 }
 
 /// Record references: chips with a picker that searches existing ids.
@@ -214,7 +214,7 @@ pub fn highlight(text: &str, lang: Lang, size: f32) -> LayoutJob {
 }
 
 /// Multiline editor with Markdown/LaTeX highlighting.
-fn code_edit(ui: &mut Ui, v: &mut String, rows: usize, width: f32) -> egui::text_edit::TextEditOutput {
+fn code_edit(session: &crate::session::Session, ui: &mut Ui, v: &mut String, rows: usize, width: f32) -> egui::text_edit::TextEditOutput {
     let mut lay = |ui: &Ui, b: &dyn egui::TextBuffer, w: f32| {
         // Highlighting a long proof on every frame would be wasteful, so cache by content.
         type Cache = egui::cache::FrameCache<LayoutJob, Hl>;
@@ -222,7 +222,9 @@ fn code_edit(ui: &mut Ui, v: &mut String, rows: usize, width: f32) -> egui::text
         j.wrap.max_width = w;
         ui.fonts_mut(|f| f.layout_job(j))
     };
-    TextEdit::multiline(v).desired_rows(rows).desired_width(width).layouter(&mut lay).lock_focus(false).show(ui)
+    crate::math_input::edit(ui, session, v, |ui, v| {
+        TextEdit::multiline(v).desired_rows(rows).desired_width(width).layouter(&mut lay).lock_focus(false).show(ui)
+    })
 }
 #[derive(Default)]
 struct Hl;
@@ -353,7 +355,7 @@ pub fn record(cx: &mut Cx, ui: &mut Ui, id: &str) {
                 Record::Edge(x) => edge_form(cx, ui, x),
                 Record::Task(t) => task_form(cx, ui, t),
                 Record::Experiment(x) => experiment_form(cx, ui, x),
-                Record::Reference(r) => reference_form(ui, r),
+                Record::Reference(r) => reference_form(cx, ui, r),
                 Record::Journal(j) => journal_form(cx, ui, j),
                 Record::Evidence(_) => {}
             }
@@ -388,6 +390,7 @@ fn extra_fields(ui: &mut Ui, r: &Record) {
 }
 
 fn node_form(cx: &mut Cx, ui: &mut Ui, n: &mut Node) {
+    reproduction_form(cx, ui, &mut n.extra);
     line(ui, "Title", &mut n.title);
     egui::Grid::new("st").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
         ui.label("Type");
@@ -419,7 +422,38 @@ fn node_form(cx: &mut Cx, ui: &mut Ui, n: &mut Node) {
             }
         });
     }
-    area(ui, "Statement (Markdown with LaTeX)", &mut n.statement, 5);
+    area(cx, ui, "Statement (Markdown with LaTeX)", &mut n.statement, 5);
+    if n.kind == NodeType::Counterexample {
+        let original = counterexample::get(n);
+        let mut candidate = original.clone();
+        egui::CollapsingHeader::new("Counterexample workbench").default_open(true).show(ui, |ui| {
+            id_list(cx, ui, "Target claims", &mut candidate.targets);
+            let ix = cx.s.ix.clone();
+            for target in &candidate.targets {
+                if let Some(claim) = ix.node(target) {
+                    ui.push_id(target, |ui| {
+                        ui.collapsing(&claim.title, |ui| {
+                            cx.math(ui, &claim.statement, 14.0);
+                            for hypothesis in &claim.hypotheses {
+                                ui.weak("Hypothesis");
+                                cx.math(ui, hypothesis, 14.0);
+                            }
+                            for conclusion in &claim.conclusions {
+                                ui.weak("Conclusion");
+                                cx.math(ui, conclusion, 14.0);
+                            }
+                        });
+                    });
+                }
+            }
+            area(cx, ui, "Candidate object or parameters", &mut candidate.specimen, 3);
+            area(cx, ui, "Why the target hypotheses hold", &mut candidate.hypotheses_satisfied, 3);
+            area(cx, ui, "Calculation that breaks the conclusion", &mut candidate.calculation, 4);
+        });
+        if candidate != original {
+            counterexample::set(n, &candidate);
+        }
+    }
     ui.label(RichText::new("Hypotheses").color(theme::DIM).size(12.0));
     string_list(ui, "hyp", &mut n.hypotheses, "hypothesis");
     ui.label(RichText::new("Conclusions").color(theme::DIM).size(12.0));
@@ -467,10 +501,10 @@ fn node_form(cx: &mut Cx, ui: &mut Ui, n: &mut Node) {
         });
         ui.label("Assumptions used");
         string_list(ui, "fa", &mut f.assumptions, "assumption");
-        area(ui, "Point of failure", &mut f.point_of_failure, 2);
-        area(ui, "Invalid inference or obstruction", &mut f.invalid_inference, 2);
+        area(cx, ui, "Point of failure", &mut f.point_of_failure, 2);
+        area(cx, ui, "Invalid inference or obstruction", &mut f.invalid_inference, 2);
         line(ui, "Counterexample (record id)", &mut f.counterexample);
-        area(ui, "Might still work if", &mut f.might_work_if, 2);
+        area(cx, ui, "Might still work if", &mut f.might_work_if, 2);
         id_list(cx, ui, "Alternative approaches", &mut f.alternatives);
     });
 
@@ -487,10 +521,7 @@ fn node_form(cx: &mut Cx, ui: &mut Ui, n: &mut Node) {
                         del = Some(i);
                     }
                 });
-                ui.horizontal(|ui| {
-                    ui.weak("Same as the statement above?");
-                    enum_combo(ui, "co", &mut d.correspondence, Correspondence::ALL, Correspondence::label);
-                });
+                ui.weak("Review correspondence in Verification after checking the declaration.");
                 if d != before {
                     *l = LeanLink::Full(d);
                 }
@@ -512,11 +543,11 @@ fn node_form(cx: &mut Cx, ui: &mut Ui, n: &mut Node) {
         ui.label("Source files (path or path:line)");
         string_list(ui, "src", &mut n.sources, "path:line");
         line(ui, "Proof file elsewhere in the project", &mut n.proof_file);
-        area(ui, "Short inline proof", &mut n.proof, 3);
+        area(cx, ui, "Short inline proof", &mut n.proof, 3);
         line(ui, "Author", &mut n.author);
         line(ui, "Provenance", &mut n.provenance);
         line(ui, "Confidence", &mut n.confidence);
-        area(ui, "Review notes", &mut n.review_notes, 2);
+        area(cx, ui, "Review notes", &mut n.review_notes, 2);
     });
 }
 
@@ -564,19 +595,27 @@ fn edge_form(cx: &mut Cx, ui: &mut Ui, e: &mut Edge) {
         cx.link(ui, i);
     }
     ui.weak(if e.kind.is_logical() { "Proof dependency: part of cycle and obligation analysis." } else { "Research relationship: no logical consequence." });
-    area(ui, "Note", &mut e.note, 3);
+    area(cx, ui, "Note", &mut e.note, 3);
     line(ui, "Author", &mut e.author);
 }
 
 fn task_form(cx: &mut Cx, ui: &mut Ui, t: &mut Task) {
+    if let Some(anchor) = passage::Passage::from_task(t) {
+        if ui.link(format!("Proof passage · {}:{}", anchor.path, anchor.line)).clicked() {
+            match anchor.locate(&cx.s.p) {
+                Ok(line) => cx.acts.push(Act::Source(anchor.path, Some(line))),
+                Err(error) => cx.s.toast(error.to_string(), true),
+            }
+        }
+    }
     line(ui, "Title", &mut t.title);
     ui.horizontal(|ui| {
         enum_combo(ui, "ts", &mut t.status, TaskStatus::ALL, TaskStatus::label);
         enum_combo(ui, "tp", &mut t.priority, Priority::ALL, Priority::label);
     });
     line(ui, "Assigned to (person or external agent)", &mut t.assignee);
-    area(ui, "Objective", &mut t.objective, 2);
-    area(ui, "Description", &mut t.description, 4);
+    area(cx, ui, "Objective", &mut t.objective, 2);
+    area(cx, ui, "Description", &mut t.description, 4);
     id_list(cx, ui, "Related records", &mut t.records);
     id_list(cx, ui, "Resulting records", &mut t.results);
     id_list(cx, ui, "Waits for tasks", &mut t.depends_on);
@@ -666,8 +705,9 @@ fn json_map(ui: &mut Ui, label: &str, m: &mut serde_json::Map<String, Value>) {
 }
 
 fn experiment_form(cx: &mut Cx, ui: &mut Ui, x: &mut Experiment) {
+    reproduction_form(cx, ui, &mut x.extra);
     line(ui, "Title", &mut x.title);
-    area(ui, "Objective", &mut x.objective, 2);
+    area(cx, ui, "Objective", &mut x.objective, 2);
     ui.horizontal(|ui| {
         ui.label("What it establishes");
         enum_combo(ui, "xr", &mut x.rigor, Rigor::ALL, Rigor::label);
@@ -686,16 +726,33 @@ fn experiment_form(cx: &mut Cx, ui: &mut Ui, x: &mut Experiment) {
         x.seeds = seeds.into_iter().map(|s| serde_json::from_str::<Value>(&s).ok().filter(|v| v.is_number()).unwrap_or(Value::String(s))).collect();
     }
     json_map(ui, "Environment", &mut x.environment);
-    area(ui, "Results", &mut x.results, 4);
-    area(ui, "Limitations", &mut x.limitations, 2);
-    area(ui, "How to reproduce (never run automatically)", &mut x.reproduce, 2);
+    area(cx, ui, "Results", &mut x.results, 4);
+    area(cx, ui, "Limitations", &mut x.limitations, 2);
+    area(cx, ui, "How to reproduce (never run automatically)", &mut x.reproduce, 2);
     id_list(cx, ui, "Related records", &mut x.records);
     line(ui, "Research area", &mut x.area);
     comma(ui, "Tags", &mut x.tags);
     line(ui, "Author", &mut x.author);
 }
 
-fn reference_form(ui: &mut Ui, r: &mut Reference) {
+fn reproduction_form(cx: &Cx, ui: &mut Ui, extra: &mut serde_json::Map<String, Value>) {
+    ui.collapsing("Reproduction recipe", |ui| {
+        let original = reproduction::recipe(extra);
+        let mut recipe = original.clone();
+        area(cx, ui, "Command", &mut recipe.command, 2);
+        ui.label("Replay executable, then arguments (one per row)");
+        string_list(ui, "recipe-argv", &mut recipe.argv, "executable or argument");
+        line(ui, "Working directory (project-relative)", &mut recipe.directory);
+        area(cx, ui, "Expected output", &mut recipe.expected, 2);
+        ui.label("Input files (project-relative)");
+        string_list(ui, "recipe-inputs", &mut recipe.inputs, "path/to/input");
+        if recipe != original {
+            reproduction::set_recipe(extra, &recipe);
+        }
+    });
+}
+
+fn reference_form(cx: &mut Cx, ui: &mut Ui, r: &mut Reference) {
     line(ui, "Title", &mut r.title);
     ui.label("Authors");
     string_list(ui, "au", &mut r.authors, "author");
@@ -709,9 +766,47 @@ fn reference_form(ui: &mut Ui, r: &mut Reference) {
     line(ui, "arXiv", &mut r.arxiv);
     line(ui, "URL", &mut r.url);
     line(ui, "Local file", &mut r.file);
-    area(ui, "Notes", &mut r.notes, 4);
-    area(ui, "BibTeX", &mut r.bibtex, 4);
+    area(cx, ui, "Notes", &mut r.notes, 4);
+    area(cx, ui, "BibTeX", &mut r.bibtex, 4);
     comma(ui, "Tags", &mut r.tags);
+    ui.separator();
+    ui.strong("Literature annotations");
+    let mut notes = literature::annotations(r);
+    let before = notes.clone();
+    let mut remove = None;
+    for (index, note) in notes.iter_mut().enumerate() {
+        ui.push_id(&note.id, |ui| {
+            if cx.v.literature_target.as_ref().is_some_and(|(id, target)| id == &r.id && target == &note.id) {
+                ui.scroll_to_cursor(Some(Align::Center));
+                cx.v.literature_target = None;
+            }
+            line(ui, "Page, theorem, or equation", &mut note.locator);
+            line(ui, "Direct URL (optional)", &mut note.url);
+            area(cx, ui, "Annotation", &mut note.note, 3);
+            ui.horizontal_wrapped(|ui| {
+                if ui.small_button("Copy annotation link").clicked() {
+                    ui.ctx().copy_text(literature::link(&r.id, &note.id));
+                }
+                if !note.url.trim().is_empty() && ui.small_button("Open source").clicked() {
+                    cx.v.url = Some(note.url.trim().into());
+                }
+                if ui.small_button("Remove annotation").clicked() {
+                    remove = Some(index);
+                }
+            });
+        });
+    }
+    if let Some(index) = remove {
+        notes.remove(index);
+    }
+    if ui.button("+ Annotation").clicked() {
+        notes.push(literature::Annotation {
+            id: ids::generate("annotation", "", |id| notes.iter().any(|note| note.id == id)), ..Default::default()
+        });
+    }
+    if notes != before {
+        literature::set_annotations(r, &notes);
+    }
 }
 
 fn journal_form(cx: &mut Cx, ui: &mut Ui, j: &mut JournalEntry) {
@@ -720,7 +815,7 @@ fn journal_form(cx: &mut Cx, ui: &mut Ui, j: &mut JournalEntry) {
         enum_combo(ui, "jk", &mut j.kind, JournalKind::ALL, JournalKind::label);
         ui.weak(&j.at);
     });
-    area(ui, "Entry", &mut j.body, 10);
+    area(cx, ui, "Entry", &mut j.body, 10);
     id_list(cx, ui, "Records", &mut j.records);
     line(ui, "Author", &mut j.author);
     comma(ui, "Tags", &mut j.tags);
@@ -834,12 +929,13 @@ pub fn document(cx: &mut Cx, ui: &mut Ui, rel: &str) {
     let mut text = e.draft.clone();
     let shown = e.draft.clone();
     let f = find.clone().unwrap_or_default();
+    let session = &*cx.s;
     split(
         ui,
         rel,
         |ui| {
             let rows = ((ui.available_height() / 17.0) as usize).max(12);
-            let mut out = code_edit(ui, &mut text, rows, f32::INFINITY);
+            let mut out = code_edit(session, ui, &mut text, rows, f32::INFINITY);
             if jump && !f.is_empty() {
                 let chars: Vec<char> = text.to_lowercase().chars().collect();
                 let pat: Vec<char> = f.to_lowercase().chars().collect();
@@ -855,7 +951,14 @@ pub fn document(cx: &mut Cx, ui: &mut Ui, rel: &str) {
                 }
             }
         },
-        |ui| cx.math(ui, &shown, 16.0),
+        |ui| {
+            let title = |id: &str| session.ix.get(id).map(|record| record.title());
+            let mut renderer = crate::mathview::Renderer { cache: cx.math, size: 16.0, click: None, title: &title };
+            renderer.show(ui, &shown);
+            if let Some(click) = renderer.click {
+                cx.acts.push(Act::Click(click));
+            }
+        },
     );
     e.draft = text;
     e.track();
@@ -938,6 +1041,10 @@ pub fn source(cx: &mut Cx, ui: &mut Ui, rel: &str) {
         }
     });
     ui.separator();
+    if [".md", ".txt", ".rst", ".tex"].iter().any(|ext| rel.ends_with(ext)) {
+        crate::reading::show(cx, ui, rel, l.stamp.clone(), &text);
+        return;
+    }
     let lang = if rel.ends_with(".lean") { Lang::Lean } else { Lang::Other };
     let lines: Vec<&str> = text.lines().collect();
     let h = 17.0;
@@ -1084,12 +1191,24 @@ pub fn inspector(cx: &mut Cx, ui: &mut Ui) {
         if ui.small_button("Copy id").clicked() {
             ui.ctx().copy_text(id.clone());
         }
+        if let Some((run, event)) = run_promotion::origin(&rec) {
+            if ui.small_button("Open source update").clicked() {
+                cx.v.runs.open_event(run.into(), event.into());
+                cx.acts.push(Act::Open(Tab::Runs));
+            }
+        }
         if rec.as_node().is_some() {
+            if ui.small_button("Counterexample").on_hover_text("Start a counterexample candidate for this claim").clicked() {
+                cx.acts.push(Act::NewCounterexample(id.clone()));
+            }
             if ui.small_button("Graph").clicked() {
                 cx.acts.push(Act::ShowInGraph(id.clone()));
             }
             if ui.small_button("Frontier").on_hover_text("Open prerequisites of this result").clicked() {
                 cx.acts.push(Act::Frontier(id.clone()));
+            }
+            if ui.small_button("Unlocks").on_hover_text("Show related downstream routes").clicked() {
+                cx.acts.push(Act::Unlocks(id.clone()));
             }
             if ui.small_button("Handoff").clicked() {
                 cx.acts.push(Act::Handoff(vec![id.clone()]));
@@ -1098,6 +1217,18 @@ pub fn inspector(cx: &mut Cx, ui: &mut Ui) {
     });
     ui.add_space(4.0);
     if let Record::Node(n) = &*rec {
+        let candidate = counterexample::get(n);
+        if candidate != counterexample::Candidate::default() {
+            theme::section(ui, "Counterexample candidate");
+            cx.links(ui, &candidate.targets);
+            for (label, text) in [("Candidate", &candidate.specimen), ("Why hypotheses hold", &candidate.hypotheses_satisfied),
+                                  ("Why the conclusion fails", &candidate.calculation)] {
+                if !text.trim().is_empty() {
+                    ui.strong(label);
+                    cx.math(ui, text, 14.0);
+                }
+            }
+        }
         ui.horizontal_wrapped(|ui| {
             let (t, i, l) = theme::node_label(n, d.an.unconditional(&id));
             theme::badge(ui, t, i, &l).on_hover_text(theme::node_status_help(n, d.an.unconditional(&id)));
@@ -1181,8 +1312,16 @@ pub fn inspector(cx: &mut Cx, ui: &mut Ui) {
                         }
                     }
                 });
-                let c = l.correspondence();
-                ui.weak(format!("Matches the informal statement? {}", c.label()));
+                let declaration = l.to_full();
+                if let Some(review) = lean_review::get(n, &declaration) {
+                    let current = lean_review::current_evidence(&ix, &declaration);
+                    let state = if review.matches(n, current) { review.decision.label() } else { "Review needs rechecking" };
+                    ui.weak(format!("Statement correspondence · {state}"));
+                } else if l.correspondence() != Correspondence::Unreviewed {
+                    ui.weak(format!("Earlier correspondence review has no version information · {}", l.correspondence().label()));
+                } else {
+                    ui.weak("Statement correspondence · Unreviewed");
+                }
                 if let Some((e, _)) = ix.evidence(l.decl()).first() {
                     egui::CollapsingHeader::new(format!("Latest evidence, {}", e.finished)).id_salt(l.decl()).show(ui, |ui| evidence(cx, ui, e));
                 }

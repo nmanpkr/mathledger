@@ -100,6 +100,9 @@ pub fn obligation(ix: &Index, an: &Analysis, objectives: &Closures, id: &str) ->
     let mut tasks = BTreeMap::new();
     for (src, roles) in ix.backlinks(id) {
         match ix.get(src).map(|r| &**r) {
+            Some(Record::Node(_)) if roles.contains(&RefRole::CounterexampleTarget) => {
+                counterexamples.insert(src.clone());
+            }
             Some(Record::Node(m)) if roles.contains(&RefRole::FailureTarget) => {
                 if m.kind == NodeType::Obstruction {
                     obstructions.insert(src.clone());
@@ -200,17 +203,20 @@ pub fn obstruction_map(ix: &Index) -> Vec<ObstructionRow> {
         })
         .map(|n| {
             let f = n.failure.clone().unwrap_or_default();
+            let candidate = crate::counterexample::get(n);
+            let mut affects: Vec<_> = ix.edges_of(&n.id).filter(|e| e.from == n.id && relevant(e.kind))
+                .map(|e| (e.kind, e.to.clone())).collect();
+            for target in candidate.targets.iter().skip(1) {
+                let entry = (EdgeKind::RelatedTo, target.clone());
+                if !affects.contains(&entry) { affects.push(entry); }
+            }
             ObstructionRow {
                 id: n.id.clone(),
                 title: n.title.clone(),
                 kind: f.kind,
-                target: f.target,
+                target: candidate.targets.first().cloned().unwrap_or(f.target),
                 counterexample: f.counterexample,
-                affects: ix
-                    .edges_of(&n.id)
-                    .filter(|e| e.from == n.id && relevant(e.kind))
-                    .map(|e| (e.kind, e.to.clone()))
-                    .collect(),
+                affects,
                 alternatives: f.alternatives,
             }
         })

@@ -26,6 +26,37 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Preview or explicitly replay a saved computational experiment
+    Replay {
+        id: String,
+        /// Execute the saved program after reviewing the plan
+        #[arg(long, conflicts_with = "history")]
+        yes: bool,
+        /// Show saved replay history
+        #[arg(long)]
+        history: bool,
+    },
+    /// Show new proof routes, weakened support, and research leads
+    #[command(name = "summary", visible_alias = "unlocks")]
+    Unlocks {
+        /// Scope the summary to a mathematical record and what depends on it
+        #[arg(long)]
+        target: Option<String>,
+        /// Compare with the state captured at the start of this run
+        #[arg(long, conflicts_with_all = ["save_checkpoint", "snapshot"])]
+        since_run: Option<String>,
+        /// Save the current state as the shared Unlocks checkpoint
+        #[arg(long, conflicts_with = "snapshot")]
+        save_checkpoint: bool,
+        /// Print the complete current readiness snapshot as JSON
+        #[arg(long)]
+        snapshot: bool,
+    },
+    /// Work with the project-local AI Handoff queue
+    AgentTask {
+        #[command(subcommand)]
+        cmd: AgentTaskCmd,
+    },
     /// Create project metadata in a directory (existing files are never modified)
     Init {
         dir: Option<PathBuf>,
@@ -65,6 +96,34 @@ enum Cmd {
     Task {
         #[command(subcommand)]
         cmd: TaskCmd,
+    },
+    /// Start, stop, or log activity in a research run
+    Run {
+        #[command(subcommand)]
+        cmd: RunCmd,
+    },
+    /// Review or export a self-contained copy of the project
+    Bundle {
+        /// Export folder or .zip path. Also sets the staging directory for a dry run.
+        target: PathBuf,
+        /// Select only required files to start
+        #[arg(long, conflicts_with = "everything")]
+        minimum: bool,
+        /// Select every eligible project file to start
+        #[arg(long)]
+        everything: bool,
+        /// Select a project-relative folder or file. Repeat for multiple paths.
+        #[arg(long)]
+        include: Vec<String>,
+        /// Deselect an optional project-relative folder or file
+        #[arg(long)]
+        exclude: Vec<String>,
+        /// Stage and report findings without writing an export
+        #[arg(long)]
+        dry_run: bool,
+        /// Export after independently reviewing the findings
+        #[arg(long)]
+        accept_findings: bool,
     },
     /// Dependency graph
     Graph {
@@ -110,6 +169,117 @@ enum Cmd {
     Migrate,
     /// Install or refresh the MathRES section in AGENTS.md
     Agents,
+}
+
+#[derive(Subcommand)]
+enum AgentTaskCmd {
+    List {
+        #[arg(long, value_enum)]
+        status: Option<AgentStatus>,
+    },
+    Show { id: String },
+    #[command(alias = "in-progress")]
+    Start(AgentTaskUpdate),
+    #[command(alias = "blocked")]
+    Block(AgentTaskUpdate),
+    Complete(AgentTaskUpdate),
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum AgentStatus {
+    Ready,
+    InProgress,
+    Blocked,
+    Complete,
+}
+
+impl From<AgentStatus> for agent_tasks::Status {
+    fn from(status: AgentStatus) -> Self {
+        match status {
+            AgentStatus::Ready => Self::Ready,
+            AgentStatus::InProgress => Self::InProgress,
+            AgentStatus::Blocked => Self::Blocked,
+            AgentStatus::Complete => Self::Complete,
+        }
+    }
+}
+
+#[derive(Args)]
+struct AgentTaskUpdate {
+    id: String,
+    #[arg(long, default_value = "")]
+    work: String,
+    #[arg(long, default_value = "")]
+    verified: String,
+    #[arg(long, default_value = "")]
+    remaining: String,
+    #[arg(long, default_value = "")]
+    follow_up: String,
+    #[arg(long, default_value = "", conflicts_with = "notes_file")]
+    notes: String,
+    /// Read multiline Markdown notes from a file or stdin (-).
+    #[arg(long)]
+    notes_file: Option<PathBuf>,
+    /// Reject the write if someone has added an update since you read the task.
+    #[arg(long)]
+    expect_revision: Option<usize>,
+}
+
+#[derive(Subcommand)]
+enum RunCmd {
+    /// Show run IDs, titles and status
+    List,
+    /// Show a run and its events
+    Show { id: String },
+    /// Open a titled run
+    Start {
+        #[arg(long)]
+        title: String,
+        #[arg(long, default_value = "")]
+        description: String,
+    },
+    /// Update run details
+    Edit {
+        id: String,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        description: Option<String>,
+    },
+    /// Write an update, optionally branching from an existing event
+    Log {
+        id: String,
+        #[arg(long)]
+        title: String,
+        #[arg(long, default_value = "")]
+        detail: String,
+        #[arg(long)]
+        parent: Option<String>,
+        #[arg(long)]
+        actor: Option<String>,
+        #[arg(long)]
+        record: Option<String>,
+        #[arg(long)]
+        blocked_by: Option<String>,
+        /// Records actually edited or created during this update (repeatable).
+        #[arg(long = "changed-record")]
+        changed_records: Vec<String>,
+    },
+    /// Close the run's log
+    Stop {
+        id: String,
+        #[arg(long, default_value = "")]
+        outcome: String,
+        #[arg(long, default_value = "")]
+        open: String,
+        #[arg(long, default_value = "")]
+        next: String,
+    },
+    /// Show activity across runs for a local calendar date
+    Day {
+        /// YYYY-MM-DD (defaults to today)
+        date: Option<String>,
+    },
 }
 
 #[derive(Args)]
@@ -256,7 +426,7 @@ struct Ctx {
     an: Analysis,
 }
 
-fn load(path: &Option<PathBuf>) -> Res<Ctx> {
+fn open_project(path: &Option<PathBuf>) -> Res<Project> {
     let start = match path {
         Some(p) => p.clone(),
         None => {
@@ -268,6 +438,11 @@ fn load(path: &Option<PathBuf>) -> Res<Ctx> {
     if p.needs_migration() {
         return Err(format!("project uses schema version {}; run `mathres migrate` first", p.manifest.schema_version));
     }
+    Ok(p)
+}
+
+fn load(path: &Option<PathBuf>) -> Res<Ctx> {
+    let p = open_project(path)?;
     let ix = Index::load(&p);
     let an = Analysis::build(&ix);
     Ok(Ctx { p, ix, an })
@@ -380,15 +555,234 @@ fn run(cli: Cli) -> Res<ExitCode> {
             out(&if j { v.to_string() } else { serde_json::to_string_pretty(&v).map_err(es)? });
             ok
         }
+        Cmd::Run { cmd } => {
+            run_cmd(&open_project(&cli.project)?, cmd, j)?;
+            ok
+        }
+        Cmd::Bundle { target, minimum, everything, include, exclude, dry_run, accept_findings } => {
+            let p = open_project(&cli.project)?;
+            let mut plan = bundle::plan(&p, &Index::load(&p)).map_err(es)?;
+            if minimum {
+                plan.minimum();
+            }
+            if everything {
+                plan.everything();
+            }
+            for (paths, select) in [(include, true), (exclude, false)] {
+                for path in paths {
+                    if !plan.select_path(&path, select) {
+                        return Err(format!("No files match {path}"));
+                    }
+                }
+            }
+            let target = std::path::absolute(target).map_err(es)?;
+            let parent = target.parent().ok_or("export path has no parent")?;
+            let staged = bundle::stage(&p, &plan, parent).map_err(es)?;
+            let blocked = !dry_run && !accept_findings && !staged.review.findings.is_empty();
+            if !dry_run && !blocked {
+                staged.publish(&target, accept_findings).map_err(es)?;
+            }
+            if j {
+                out(&json!({"target": target, "exported": !dry_run && !blocked, "review": staged.review, "plan": plan}).to_string());
+            } else {
+                out(&format!("{} files staged", plan.files.values().filter(|file| file.selected).count()));
+                for warning in &staged.review.warnings {
+                    out(warning);
+                }
+                for finding in &staged.review.findings {
+                    let line = finding.line.map(|line| format!(":{line}")).unwrap_or_default();
+                    out(&format!("{}{line}  {}", finding.path, finding.reason));
+                }
+                if blocked {
+                    out("Review the findings or exclude the flagged files before exporting.");
+                } else if !dry_run {
+                    out(&format!("Exported {}", target.display()));
+                }
+            }
+            Ok(if blocked { ExitCode::from(1) } else { ExitCode::SUCCESS })
+        }
+        Cmd::AgentTask { cmd } => {
+            agent_task_cmd(&open_project(&cli.project)?, cmd, j)?;
+            ok
+        }
         cmd => project_cmd(load(&cli.project)?, cmd, j),
     }
+}
+
+fn agent_task_cmd(project: &Project, cmd: AgentTaskCmd, json_output: bool) -> Res<()> {
+    use agent_tasks::Status;
+    let (status, args) = match cmd {
+        AgentTaskCmd::List { status } => {
+            let (tasks, issues) = agent_tasks::list(project).map_err(es)?;
+            for issue in issues {
+                eprintln!("{issue}");
+            }
+            let status = status.map(Status::from);
+            let tasks: Vec<_> = tasks.into_iter().filter(|task| status.is_none_or(|status| task.status == status)).collect();
+            if json_output {
+                out(&json!(tasks.iter().map(agent_task_json).collect::<Vec<_>>()).to_string());
+            } else {
+                for task in tasks {
+                    out(&format!("{}  {}  {}", task.id, task.status.label(), task.brief.title));
+                }
+            }
+            return Ok(());
+        }
+        AgentTaskCmd::Show { id } => {
+            show_agent_task(&agent_tasks::get(project, &id).map_err(es)?, json_output);
+            return Ok(());
+        }
+        AgentTaskCmd::Start(args) => (Status::InProgress, args),
+        AgentTaskCmd::Block(args) => (Status::Blocked, args),
+        AgentTaskCmd::Complete(args) => (Status::Complete, args),
+    };
+    let notes = match args.notes_file {
+        Some(path) if path.as_os_str() == "-" => {
+            read_agent_update(std::io::stdin().lock())?
+        }
+        Some(path) => read_agent_update(std::fs::File::open(&path).map_err(|error| format!("{}: {error}", path.display()))?)?,
+        None => args.notes,
+    };
+    let update = agent_tasks::Update {
+        status, notes: notes.trim_start_matches('\u{feff}').into(), work: args.work, verified: args.verified,
+        remaining: args.remaining, follow_up: args.follow_up, ..Default::default()
+    };
+    let task = agent_tasks::update(project, &args.id, update, args.expect_revision).map_err(es)?;
+    show_agent_task(&task, json_output);
+    Ok(())
+}
+
+fn read_agent_update(input: impl std::io::Read) -> Res<String> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    input.take(fsx::MAX_RECORD_BYTES + 1).read_to_end(&mut bytes).map_err(es)?;
+    if bytes.len() as u64 > fsx::MAX_RECORD_BYTES {
+        return Err("The update is too large.".into());
+    }
+    if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
+        let little = bytes[0] == 0xff;
+        let mut words = bytes[2..].chunks_exact(2);
+        if !words.remainder().is_empty() {
+            return Err("Incomplete UTF-16 update.".into());
+        }
+        let text: Vec<_> = words.by_ref().map(|pair| {
+            if little { u16::from_le_bytes([pair[0], pair[1]]) } else { u16::from_be_bytes([pair[0], pair[1]]) }
+        }).collect();
+        String::from_utf16(&text).map_err(es)
+    } else {
+        String::from_utf8(bytes).map_err(es)
+    }
+}
+
+fn agent_task_json(task: &agent_tasks::Task) -> Value {
+    let mut value = json!(task);
+    value["revision"] = json!(task.revision());
+    value["path"] = json!(format!("{}/{}.md", agent_tasks::DIR, task.id));
+    value
+}
+
+fn show_agent_task(task: &agent_tasks::Task, json_output: bool) {
+    if json_output {
+        out(&agent_task_json(task).to_string());
+    } else {
+        out(&task.summary());
+        out(&format!("Revision: {}", task.revision()));
+    }
+}
+
+fn run_cmd(p: &Project, cmd: RunCmd, j: bool) -> Res<()> {
+    let print = |run: &runs::Run| {
+        out(&format!("{}  {}  {}", run.id, if run.stopped_at.is_some() { "[stopped]" } else { "[running]" }, run.title));
+    };
+    let load_runs = || {
+        let (runs, errors) = runs::list(p).map_err(es)?;
+        for error in errors {
+            eprintln!("warning: {error}");
+        }
+        Ok::<_, String>(runs)
+    };
+    let run = match cmd {
+        RunCmd::List => {
+            let runs = load_runs()?;
+            if j {
+                let summaries: Vec<_> = runs.iter().map(|run| json!({
+                    "id": run.id, "title": run.title, "description": run.description,
+                    "started_at": run.started_at, "stopped_at": run.stopped_at,
+                    "status": if run.stopped_at.is_some() { "stopped" } else { "running" }
+                })).collect();
+                out(&json!(summaries).to_string());
+            } else {
+                runs.iter().for_each(print);
+            }
+            return Ok(());
+        }
+        RunCmd::Day { date } => {
+            let date = date.unwrap_or_else(runs::today);
+            runs::check_date(&date).map_err(es)?;
+            let runs = load_runs()?;
+            let rows: Vec<_> = runs::activity(&runs).into_iter().filter(|row| runs::local_date(row.at) == date).collect();
+            if j {
+                out(&json!({"date": date, "activity": rows}).to_string());
+            } else {
+                out(&date);
+                for row in rows {
+                    out(&format!("{}  {}  {}", runs::local_time(row.at), row.run_id, row.title));
+                }
+            }
+            return Ok(());
+        }
+        RunCmd::Show { id } => {
+            let run = runs::get(p, &id).map_err(es)?;
+            if !j {
+                print(&run);
+                if !run.description.is_empty() {
+                    out(&run.description);
+                }
+                for event in &run.events {
+                    let from = event.parent.as_ref().map(|id| format!(" (from {id})")).unwrap_or_default();
+                    out(&format!("{}  {}{from}  {}", runs::local_time(&event.at), event.id, event.title));
+                    if !event.detail.is_empty() {
+                        out(&format!("  {}", event.detail));
+                    }
+                }
+                return Ok(());
+            }
+            run
+        }
+        RunCmd::Start { title, description } => runs::start(p, &title, &description).map_err(es)?,
+        RunCmd::Edit { id, title, description } => runs::edit(p, &id, title.as_deref(), description.as_deref()).map_err(es)?,
+        RunCmd::Stop { id, outcome, open, next } => {
+            let notes = runs::WrapUp { outcome, open, next };
+            let notes = (!notes.is_empty()).then_some(notes);
+            runs::finish(p, &id, notes).map_err(es)?
+        }
+        RunCmd::Log { id, title, detail, parent, actor, record, blocked_by, changed_records } => {
+            let event = runs::log_update(p, &id, &title, runs::LogDetails {
+                detail: &detail, parent: parent.as_deref(), actor: actor.as_deref(), record: record.as_deref(),
+                blocked_by: blocked_by.as_deref(),
+                changed_records: &changed_records,
+            }).map_err(es)?;
+            if j {
+                out(&json!(event).to_string());
+            } else {
+                out(&format!("{}  {}", event.id, event.title));
+            }
+            return Ok(());
+        }
+    };
+    if j {
+        out(&json!(run).to_string());
+    } else {
+        print(&run);
+    }
+    Ok(())
 }
 
 fn project_cmd(c: Ctx, cmd: Cmd, j: bool) -> Res<ExitCode> {
     let ok = Ok(ExitCode::SUCCESS);
     let (p, ix, an) = (&c.p, &c.ix, &c.an);
     match cmd {
-        Cmd::Init { .. } | Cmd::Migrate | Cmd::Schema { .. } => unreachable!("handled before loading"),
+        Cmd::Init { .. } | Cmd::Migrate | Cmd::Schema { .. } | Cmd::Run { .. } | Cmd::Bundle { .. } | Cmd::AgentTask { .. } => unreachable!("handled before loading"),
         Cmd::Agents => {
             p.install_agents_section().map_err(es)?;
             out("AGENTS.md updated");
@@ -488,6 +882,96 @@ fn project_cmd(c: Ctx, cmd: Cmd, j: bool) -> Res<ExitCode> {
         }
         Cmd::Task { cmd } => task(&c, cmd, j)?,
         Cmd::Graph { format, target } => graph(&c, format, target, j)?,
+        Cmd::Unlocks { target, since_run, save_checkpoint, snapshot } => {
+            let current = unlocks::Baseline::capture(an);
+            if snapshot {
+                out(&serde_json::to_string(&current).map_err(es)?);
+                return ok;
+            }
+            if save_checkpoint {
+                current.save(p).map_err(es)?;
+            }
+            let baseline = if let Some(run) = &since_run {
+                Some(unlocks::Baseline::for_run(p, run).map_err(es)?.ok_or_else(|| format!("Run {run} has no saved readiness checkpoint."))?)
+            } else if save_checkpoint {
+                None
+            } else {
+                unlocks::Baseline::load(p).map_err(es)?
+            };
+            let report = unlocks::report(p, ix, an, &current, baseline.as_ref(), target.as_deref()).map_err(es)?;
+            if j {
+                out(&json!({"checkpoint_saved": save_checkpoint, "since_run": since_run, "report": report}).to_string());
+            } else {
+                if save_checkpoint {
+                    out("Saved the shared Unlocks checkpoint.");
+                }
+                if let Some(at) = &report.baseline_at {
+                    out(&format!("Comparing against {at}"));
+                }
+                if !report.established_results.is_empty() {
+                    out("Established results and connections");
+                    for result in &report.established_results {
+                        out(&format!("  {} · {}{}", result.id, result.title, if result.newly_established { " · newly established" } else { "" }));
+                        if !result.dependent_records.is_empty() {
+                            out(&format!("    Recorded downstream: {}", result.dependent_records.join(", ")));
+                        }
+                        for edge in &result.recorded_connections {
+                            out(&format!("    Recorded relation: {} · {} · {} · {}", edge.from, edge.kind.label(), edge.to, edge.note));
+                        }
+                        for lead in &result.suggested_connections {
+                            out(&format!("    Possible lead: {} · {} · matched {}", lead.record.as_deref().unwrap_or_default(), lead.title, lead.terms.join(", ")));
+                        }
+                    }
+                }
+                out(if report.baseline_at.is_some() { "Newly ready" } else { "Ready now" });
+                for change in &report.ready {
+                    out(&format!("  {} · {} · {}", change.route.target, change.route.name, change.route.support.label()));
+                    if !change.route.dependencies.is_empty() {
+                        out(&format!("    Recorded prerequisites: {}", change.route.dependencies.join(", ")));
+                    }
+                    if !change.improved_prerequisites.is_empty() {
+                        out(&format!("    Improved: {}", change.improved_prerequisites.join(", ")));
+                    }
+                }
+                if !report.weakened.is_empty() {
+                    out("Support weakened");
+                    for change in &report.weakened {
+                        out(&format!("  {} · {} · {}", change.route.target, change.route.name, change.after.map_or("Route unavailable", |support| support.label())));
+                        if !change.impact_path.is_empty() {
+                            out(&format!("    Earlier path: {}", change.impact_path.join(" → ")));
+                        }
+                    }
+                }
+                if !report.parked.is_empty() {
+                    out("Worth revisiting");
+                    for event in &report.parked {
+                        out(&format!("  {} · {} / {} · blocker {} established", event.title, event.run_id, event.event_id, event.blocker));
+                        if !event.detail.is_empty() { out(&event.detail); }
+                    }
+                }
+                if !report.possible_applications.is_empty() {
+                    out("Possible applications");
+                    for item in &report.possible_applications {
+                        out(&format!("  {} → {} · {} · {}", item.result, item.target, item.status, item.rationale));
+                    }
+                }
+                if let Some(frontier) = &report.prerequisites {
+                    out(&format!("Recorded prerequisites for {}", frontier.target));
+                    print_items(&frontier.mandatory, 2);
+                    print_groups(&frontier.groups, 2);
+                }
+                if !report.related_records.is_empty() {
+                    out("Other recorded connections");
+                    for edge in &report.related_records {
+                        out(&format!("  {} · {} · {}", edge.from, edge.kind.label(), edge.to));
+                        if !edge.note.is_empty() { out(&edge.note); }
+                    }
+                }
+                for issue in &report.warnings {
+                    eprintln!("{issue}");
+                }
+            }
+        }
         Cmd::Obligations { target: Some(t) } => {
             let f = an.frontier(&t).ok_or_else(|| format!("unknown mathematical record `{t}`"))?;
             if j {
@@ -551,6 +1035,39 @@ fn project_cmd(c: Ctx, cmd: Cmd, j: bool) -> Res<ExitCode> {
             } else {
                 e.iter().for_each(|e| out(&format!("{} {} {} {}", e.id, e.change, e.from, e.to)));
                 out(&format!("{} changes recorded", e.len()));
+            }
+        }
+        Cmd::Replay { id, yes, history } => {
+            let record = ix.get(&id).ok_or_else(|| format!("Unknown experiment {id}."))?;
+            let Record::Experiment(experiment) = record.as_ref() else { return Err(format!("{id} is not an experiment.")) };
+            if history {
+                let rows = replay::history(p, &id).map_err(es)?;
+                if j {
+                    out(&json!(rows).to_string());
+                } else {
+                    for row in rows {
+                        out(&format!("{}  {}  exit {:?}{}", row.id, row.finished, row.exit_code, if row.cancelled { " · stopped" } else { "" }));
+                    }
+                }
+            } else {
+                let plan = replay::plan(p, experiment).map_err(es)?;
+                if !yes {
+                    if j {
+                        out(&json!({"approval_required": true, "directory": plan.directory, "argv": plan.recipe.argv}).to_string());
+                    } else {
+                        out(&format!("Working directory: {}\nExecutable and arguments: {}\nUse --yes to run this command.", plan.directory.display(), json!(plan.recipe.argv)));
+                    }
+                    return Ok(ExitCode::from(3));
+                }
+                let row = replay::execute(p, experiment, &plan, &AtomicBool::new(false)).map_err(es)?;
+                if j {
+                    out(&json!(row).to_string());
+                } else {
+                    out(&format!("{} · exit {:?}", row.id, row.exit_code));
+                    if !row.stdout.is_empty() { out(&row.stdout); }
+                    if !row.stderr.is_empty() { eprint!("{}", row.stderr); }
+                }
+                return Ok(if row.exit_code == Some(0) { ExitCode::SUCCESS } else { ExitCode::from(1) });
             }
         }
         Cmd::Verify { targets, yes, stale_only } => return verify_cmd(&c, &targets, yes, stale_only, j),

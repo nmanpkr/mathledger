@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 pub const MANIFEST: &str = "project.mathres";
 pub const META: &str = ".mathres";
 pub const SUBDIRS: &[&str] = &[
-    "nodes", "proofs", "edges", "tasks", "verification", "experiments", "references", "journal", "layouts", "attachments",
+    "nodes", "proofs", "edges", "tasks", "verification", "experiments", "references", "journal", "layouts", "attachments", "runs",
 ];
 const AGENT_BEGIN: &str = "<!-- mathres:begin -->";
 const AGENT_END: &str = "<!-- mathres:end -->";
@@ -191,15 +191,29 @@ impl Project {
                 let h = fsx::hash(&b);
                 (String::from_utf8(b).map_err(|_| Error::Invalid("AGENTS.md is not UTF-8".into()))?, Expect::Hash(h))
             }
-            Err(_) => (String::new(), Expect::New),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (String::new(), Expect::New),
+            Err(error) => return Err(io(&path)(error)),
         };
         let new = match (old.find(AGENT_BEGIN), old.find(AGENT_END)) {
             (Some(a), Some(b)) if a < b => {
                 format!("{}{}{}", &old[..a], agents_section().trim_end(), &old[b + AGENT_END.len()..])
             }
-            _ if old.is_empty() => format!("# Agent instructions\n\n{}", agents_section()),
-            _ => format!("{}\n\n{}", old.trim_end(), agents_section()),
+            (None, None) if matches!(expect, Expect::New) => format!("# Agent instructions\n\n{}", agents_section()),
+            (None, None) => {
+                let separator = if old.is_empty() || old.ends_with("\n\n") || old.ends_with("\n\r\n") {
+                    ""
+                } else if old.ends_with('\n') {
+                    "\n"
+                } else {
+                    "\n\n"
+                };
+                format!("{old}{separator}{}", agents_section())
+            }
+            _ => return Err(Error::Invalid("AGENTS.md contains an incomplete MathLedger section.".into())),
         };
+        if old == new {
+            return Ok(());
+        }
         atomic_write(&path, new.as_bytes(), &expect, Some(&self.backups()))?;
         Ok(())
     }

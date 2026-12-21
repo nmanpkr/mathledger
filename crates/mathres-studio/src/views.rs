@@ -29,11 +29,20 @@ pub const DASH: &[(&str, &str)] = &[
 
 #[derive(Default)]
 pub struct Views {
+    pub manuscript: crate::manuscript_view::ManuscriptView,
+    pub replay: crate::replay_view::ReplayView,
+    pub agent_queue: crate::agent_queue::Queue,
+    pub literature_target: Option<(String, String)>,
+    pub share: crate::share_view::ShareView,
+    pub unlocks: crate::unlock_view::UnlockView,
+    pub checkpoints: crate::checkpoint_view::CheckpointView,
+    pub runs: crate::run_view::RunView,
     pub graph: GraphState,
     pub target: Option<String>,
     pub goto_line: Option<(String, usize)>,
     pub lean_line: Option<(String, usize)>,
     pub url: Option<String>,
+    pub url_error: Option<(String, String)>,
     pub handoff: HandoffView,
     library: Library,
     tasks: TaskView,
@@ -746,6 +755,7 @@ fn frontier(cx: &mut Cx, ui: &mut Ui, t: &str) {
     if f.truncated {
         ui.colored_label(theme::color(Tone::Yellow), "⚠ The graph is too large or nested to expand completely. This list is partial.");
     }
+    route_comparison(cx, ui, t);
     theme::section(ui, &format!("Required on every route ({})", f.mandatory.len()));
     if f.mandatory.is_empty() {
         ui.weak("No unresolved mandatory prerequisites are recorded");
@@ -754,6 +764,110 @@ fn frontier(cx: &mut Cx, ui: &mut Ui, t: &str) {
     if !f.groups.is_empty() {
         theme::section(ui, "Choices: one complete route in each group is enough");
         f.groups.iter().for_each(|g| group(cx, ui, g, 0));
+    }
+}
+
+#[derive(Clone)]
+struct ComparedRoutes {
+    revision: u64,
+    pair: [usize; 2],
+    routes: [graph::RouteComparison; 2],
+}
+
+fn route_comparison(cx: &mut Cx, ui: &mut Ui, target: &str) {
+    let derived = cx.s.d.clone();
+    let analysis = &derived.an;
+    let Some(index) = analysis.idx(target) else { return };
+    let choices: Vec<_> = analysis.info[index].alternatives.iter().enumerate().filter(|(_, route)| route.live).collect();
+    if choices.len() < 2 {
+        return;
+    }
+    ui.push_id(("route-comparison", target), |ui| {
+        ui.collapsing("Compare proof routes", |ui| {
+            let id = ui.make_persistent_id("pair");
+            let mut pair = ui.data(|data| data.get_temp::<[usize; 2]>(id)).unwrap_or([choices[0].0, choices[1].0]);
+            for (side, value) in pair.iter_mut().enumerate() {
+                if !choices.iter().any(|(index, _)| index == value) {
+                    *value = choices[side].0;
+                }
+            }
+            ui.horizontal_wrapped(|ui| {
+                for (side, value) in pair.iter_mut().enumerate() {
+                    let name = &analysis.info[index].alternatives[*value].label;
+                    ComboBox::from_id_salt(side).selected_text(name).show_ui(ui, |ui| {
+                        for (index, route) in &choices {
+                            ui.selectable_value(value, *index, &route.label);
+                        }
+                    });
+                }
+            });
+            ui.data_mut(|data| data.insert_temp(id, pair));
+            if pair[0] == pair[1] {
+                ui.weak("Choose two different proof routes.");
+                return;
+            }
+            let key = id.with("result");
+            let cached = ui.data(|data| data.get_temp::<std::sync::Arc<ComparedRoutes>>(key));
+            let cached = cached.filter(|entry| entry.revision == analysis.revision && entry.pair == pair).or_else(|| {
+                let routes = analysis.compare_routes(target, pair[0], pair[1])?;
+                let entry = std::sync::Arc::new(ComparedRoutes { revision: analysis.revision, pair, routes });
+                ui.data_mut(|data| data.insert_temp(key, entry.clone()));
+                Some(entry)
+            });
+            let Some(cached) = cached else {
+                ui.weak("Unable to compare these routes.");
+                return;
+            };
+            let [left, right] = &cached.routes;
+            let shared_item = |id: &str| left.items.iter().any(|item| item.id == id) && right.items.iter().any(|item| item.id == id);
+            ui.strong("Shared assumptions and obligations");
+            let mut shared = left.items.iter().filter(|item| shared_item(&item.id)).peekable();
+            if shared.peek().is_none() {
+                ui.weak("No shared assumptions or unresolved obligations are recorded.");
+            }
+            for entry in shared {
+                comparison_item(cx, ui, entry);
+            }
+            if left.truncated || right.truncated {
+                ui.weak("The prerequisite expansion reached its limit. The comparison is partial.");
+            }
+            ui.columns(2, |columns| {
+                for (ui, route) in columns.iter_mut().zip([left, right]) {
+                    ui.strong(&route.label);
+                    support_badge(ui, route.support);
+                    let mut unique = route.items.iter().filter(|item| !shared_item(&item.id)).peekable();
+                    if unique.peek().is_none() && route.groups.is_empty() {
+                        ui.weak("No additional assumptions or unresolved obligations.");
+                    }
+                    for entry in unique {
+                        comparison_item(cx, ui, entry);
+                    }
+                    route.groups.iter().for_each(|choice| group(cx, ui, choice, 0));
+                    let ix = cx.s.ix.clone();
+                    let linked: Vec<_> = route.required.iter().filter_map(|id| ix.node(id)).filter(|node| !node.lean.is_empty()).collect();
+                    if !linked.is_empty() {
+                        ui.strong("Required Lean-linked results");
+                        for node in linked {
+                            ui.horizontal_wrapped(|ui| {
+                                cx.link(ui, &node.id);
+                                ui.small(ix.formal(node).status.label());
+                            });
+                        }
+                    }
+                }
+            });
+        });
+    });
+}
+
+fn comparison_item(cx: &mut Cx, ui: &mut Ui, entry: &graph::Item) {
+    if entry.standing == graph::Standing::Assumed {
+        ui.horizontal_wrapped(|ui| {
+            ui.weak("Assumption");
+            cx.link(ui, &entry.id);
+        });
+    } else {
+        item(cx, ui, entry);
     }
 }
 fn item(cx: &mut Cx, ui: &mut Ui, i: &graph::Item) {
@@ -795,6 +909,9 @@ pub fn obstructions(cx: &mut Cx, ui: &mut Ui) {
     if ui.button("+ Record a failed approach").clicked() {
         cx.acts.push(Act::NewNode(Some(NodeType::ProofStrategy), None));
     }
+    if ui.button("+ Record a counterexample candidate").clicked() {
+        cx.acts.push(Act::NewNode(Some(NodeType::Counterexample), None));
+    }
     if d.obstructions.is_empty() {
         ui.weak("Nothing recorded yet.");
     }
@@ -826,7 +943,7 @@ pub fn obstructions(cx: &mut Cx, ui: &mut Ui) {
                 ui.indent((&o.id, 1), |ui| {
                     for (k, x) in &o.affects {
                         ui.horizontal_wrapped(|ui| {
-                            ui.weak(k.label());
+                            ui.weak(if *k == EdgeKind::RelatedTo { "Candidate target" } else { k.label() });
                             cx.link(ui, x);
                         });
                     }
@@ -933,7 +1050,7 @@ pub fn experiments(cx: &mut Cx, ui: &mut Ui) {
             cx.acts.push(Act::New(RecordKind::Experiment));
         }
     });
-    ui.weak("Outputs recorded by you or your tools. Nothing on this page runs code.");
+    ui.weak("Inspect recorded outputs or explicitly replay a saved command.");
     let all: Vec<&Experiment> = ix.records().filter_map(|r| if let Record::Experiment(e) = &**r { Some(e) } else { None }).collect();
     let nodes: Vec<&Node> = ix.nodes().filter(|n| n.kind.computational()).collect();
     if cx.v.experiment.as_ref().is_none_or(|e| !all.iter().any(|x| x.id == *e)) {
@@ -950,6 +1067,7 @@ pub fn experiments(cx: &mut Cx, ui: &mut Ui) {
     });
     ui.separator();
     if let Some(e) = all.iter().find(|e| cx.v.experiment.as_ref() == Some(&e.id)) {
+        crate::replay_view::ui(&mut cx.v.replay, &cx.s.p, e, ui);
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(&e.title).strong().size(16.0));
             theme::badge(ui, if e.rigor == Rigor::Heuristic { Tone::Purple } else { Tone::Blue }, "∿", e.rigor.label());
@@ -1170,6 +1288,14 @@ pub fn references(cx: &mut Cx, ui: &mut Ui) {
     });
     let mut v: Vec<&Reference> = ix.records().filter_map(|r| if let Record::Reference(x) = &**r { Some(x) } else { None }).collect();
     v.sort_by_key(|r| (r.authors.first().cloned().unwrap_or_default(), r.year));
+    if !v.is_empty() && ui.button("Export bibliography…").clicked() {
+        if let Some(file) = rfd::FileDialog::new().set_file_name("references.bib").add_filter("BibTeX", &["bib"]).save_file() {
+            match std::fs::write(&file, literature::bibliography(v.iter().copied())) {
+                Ok(()) => cx.s.toast(format!("Exported {}", file.display()), false),
+                Err(error) => cx.s.toast(format!("{}: {error}", file.display()), true),
+            }
+        }
+    }
     if v.is_empty() {
         ui.weak("No references are recorded.");
     }
@@ -1191,8 +1317,8 @@ pub fn references(cx: &mut Cx, ui: &mut Ui) {
                         }
                     }
                 }
-                if !r.bibtex.is_empty() && ui.small_button("Copy BibTeX").clicked() {
-                    ui.ctx().copy_text(r.bibtex.clone());
+                if ui.small_button("Copy BibTeX").clicked() {
+                    ui.ctx().copy_text(literature::bibtex(r));
                 }
             });
             if !r.notes.is_empty() {
@@ -1379,29 +1505,65 @@ pub fn verification(cx: &mut Cx, ui: &mut Ui) {
                 ui.label(&f.why);
                 let ev = ix.evidence(d);
                 for (u, l) in users {
+                    let Some(node) = ix.node(u) else { continue };
+                    let current = lean_review::current_evidence(&ix, l);
+                    let previous = lean_review::get(node, l);
                     theme::section(ui, "Informal and formal statements");
                     ui.columns(2, |c| {
-                        if let Some(n) = ix.node(u) {
-                            cx.math(&mut c[0], &n.statement, 14.0);
+                        c[0].strong("Informal statement");
+                        cx.math(&mut c[0], &node.statement, 14.0);
+                        for (label, items) in [("Hypotheses", &node.hypotheses), ("Conclusions", &node.conclusions)] {
+                            if !items.is_empty() {
+                                c[0].strong(label);
+                                for item in items { cx.math(&mut c[0], item, 14.0); }
+                            }
                         }
-                        let t = ev.first().map(|e| e.0.formal_statement.as_str()).filter(|s| !s.is_empty()).unwrap_or("Available after verification");
+                        c[1].strong("Lean declaration type");
+                        let t = current.map(|e| e.formal_statement.as_str()).unwrap_or("Available after a current local Lean check.");
                         c[1].add(egui::Label::new(RichText::new(t).monospace().size(12.5)).wrap());
                     });
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("Correspondence, judged by a person:");
-                        let mut co = l.correspondence;
-                        ui.push_id(u, |ui| enum_combo(ui, "corr", &mut co, Correspondence::ALL, Correspondence::label));
-                        if co != l.correspondence {
-                            cx.s.modify(u, |r| {
-                                if let Record::Node(n) = r {
-                                    for x in n.lean.iter_mut().filter(|x| x.decl() == d) {
-                                        *x = LeanLink::Full(LeanDecl { correspondence: co, ..x.to_full() });
-                                    }
-                                }
-                            });
+                    if let Some(review) = &previous {
+                        let label = format!("{} · {}", review.decision.label(), review.at);
+                        if review.matches(node, current) {
+                            ui.label(label);
+                        } else {
+                            ui.colored_label(theme::color(Tone::Yellow), format!("{label} · Review needs rechecking"));
                         }
-                        ui.weak("Lean checks the formal statement only.");
-                    });
+                        if !review.note.is_empty() { ui.label(&review.note); }
+                    } else if l.correspondence != Correspondence::Unreviewed {
+                        ui.weak(format!("Earlier review has no version information · {}", l.correspondence.label()));
+                    }
+                    if let Some(evidence) = current {
+                        ui.push_id((u, d, &l.file), |ui| {
+                            let key = ui.make_persistent_id("correspondence-review");
+                            let (mut decision, mut note) = ui.data(|data| data.get_temp::<(Correspondence, String)>(key))
+                                .unwrap_or_else(|| previous.as_ref().map_or((l.correspondence, String::new()), |review| (review.decision, review.note.clone())));
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label("Human review");
+                                enum_combo(ui, "corr", &mut decision, &[Correspondence::Faithful, Correspondence::Disputed], Correspondence::label);
+                            });
+                            let label = ui.label("Review notes");
+                            ui.add(TextEdit::multiline(&mut note).desired_rows(2).hint_text("For example, a missing hypothesis or a stronger quantifier")).labelled_by(label.id);
+                            let can_save = decision != Correspondence::Unreviewed;
+                            if ui.add_enabled(can_save, Button::new("Save correspondence review")).clicked() {
+                                let review = lean_review::Review::capture(node, evidence, decision, note.clone());
+                                let current_draft = cx.s.records.get(u).and_then(|edit| edit.draft.as_node()).unwrap_or(node);
+                                if !review.matches(current_draft, Some(evidence)) {
+                                    cx.s.toast("Save or discard edits to the informal statement before reviewing it.", true);
+                                } else {
+                                    cx.s.modify(u, |r| {
+                                        if let Record::Node(n) = r {
+                                            review.save(n, l);
+                                            for x in n.lean.iter_mut().filter(|x| x.decl() == l.decl && x.file().unwrap_or_default() == l.file) {
+                                                *x = LeanLink::Full(LeanDecl { correspondence: decision, ..x.to_full() });
+                                            }
+                                        }
+                                    });
+                                }
+                            }
+                            ui.data_mut(|data| data.insert_temp(key, (decision, note)));
+                        });
+                    }
                 }
                 if let Some((fl, line)) = ix.locate(d) {
                     if ui.link(format!("{fl}:{line}")).clicked() {
@@ -1493,6 +1655,7 @@ pub fn diagnostics(cx: &mut Cx, ui: &mut Ui) {
 
 #[derive(Default)]
 pub struct HandoffView {
+    queue: bool,
     pub opts: Options,
     pub result: Option<Res<Handoff>>,
     json: bool,
@@ -1501,6 +1664,14 @@ pub struct HandoffView {
 }
 
 pub fn handoff(cx: &mut Cx, ui: &mut Ui) {
+    ui.horizontal(|ui| {
+        ui.selectable_value(&mut cx.v.handoff.queue, false, "Context handoff");
+        ui.selectable_value(&mut cx.v.handoff.queue, true, "Task queue");
+    });
+    if cx.v.handoff.queue {
+        crate::agent_queue::ui(cx, ui);
+        return;
+    }
     let (ix, d, p) = (cx.s.ix.clone(), cx.s.d.clone(), cx.s.p.clone());
     let mut h = std::mem::take(&mut cx.v.handoff);
     let side = egui::Frame::new().inner_margin(egui::Margin { right: 12, ..Default::default() });
@@ -1585,6 +1756,22 @@ pub fn handoff(cx: &mut Cx, ui: &mut Ui) {
     egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| match &h.result {
         Some(Ok(r)) => {
             ui.horizontal_wrapped(|ui| {
+                let has_draft = cx.v.agent_queue.has_draft();
+                let draft = ui.add_enabled(!has_draft, Button::new("Create task from handoff"))
+                    .on_disabled_hover_text("Finish or cancel the current task draft first.");
+                if draft.clicked() {
+                    let subject = match h.opts.focus.as_slice() {
+                        [id] => ix.get(id).map(|record| record.title()),
+                        _ if !h.opts.area.is_empty() => Some(h.opts.area.clone()),
+                        _ => None,
+                    };
+                    cx.v.agent_queue.draft_task(agent_tasks::Brief {
+                        title: subject.map_or_else(|| format!("{} handoff", p.manifest.title), |subject| format!("Handoff for {subject}")),
+                        context: r.text.clone(),
+                        ..Default::default()
+                    });
+                    h.queue = true;
+                }
                 if ui.button("Copy").clicked() {
                     ui.ctx().copy_text(r.text.clone());
                     cx.s.toast("Copied to the clipboard", false);

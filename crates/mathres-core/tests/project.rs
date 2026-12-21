@@ -87,6 +87,20 @@ fn init_creates_structure_and_never_touches_existing_files() {
     p.install_agents_section().unwrap();
     let t = fs::read_to_string(d.path().join("AGENTS.md")).unwrap();
     assert!(t.starts_with("mine\n") && t.matches("mathres:begin").count() == 1);
+
+    let agents = d.path().join("AGENTS.md");
+    let prefix = "Custom instructions  \r\n\r\n";
+    let suffix = "\r\n\r\n## Local checks\r\nUse the workspace scripts.  \r\n";
+    fs::write(&agents, format!("{prefix}<!-- mathres:begin -->\r\nOld workflow\r\n<!-- mathres:end -->{suffix}")).unwrap();
+    p.install_agents_section().unwrap();
+    let refreshed = fs::read_to_string(&agents).unwrap();
+    assert_eq!(refreshed, format!("{prefix}{}{suffix}", project::agents_section().trim_end()));
+    for command in ["mathres run log", "mathres summary --target", "mathres agent-task show", "mathres replay ID", "mathres bundle TARGET"] {
+        assert!(refreshed.contains(command));
+    }
+    fs::write(&agents, prefix).unwrap();
+    p.install_agents_section().unwrap();
+    assert_eq!(fs::read_to_string(&agents).unwrap(), format!("{prefix}{}", project::agents_section()));
 }
 
 #[test]
@@ -321,6 +335,8 @@ fn obligations_collect_attempts_obstructions_and_tasks() {
     f.node(json!({"id": "goal", "type": "theorem", "title": "goal", "depends_on": ["gap"]}));
     f.node(json!({"id": "try", "type": "proof_strategy", "title": "try", "math_status": "failed_approach", "failure": {"target": "gap", "counterexample": "cex"}}));
     f.node(json!({"id": "cex", "type": "counterexample", "title": "cex", "math_status": "proved"}));
+    f.node(json!({"id": "cex-candidate", "type": "counterexample", "title": "Candidate",
+        "x_counterexample": {"targets": ["goal", "gap"], "specimen": "unit disk", "calculation": "boundary equality"}}));
     f.node(json!({"id": "obs", "type": "obstruction", "title": "obs"}));
     f.edge("e", "obs", "blocks", "gap");
     f.raw(".mathres/tasks/tk.json", r#"{"id":"tk","title":"tk","status":"active","records":["gap"]}"#);
@@ -332,6 +348,12 @@ fn obligations_collect_attempts_obstructions_and_tasks() {
     assert_eq!((g.objectives.as_slice(), g.needed_by.as_slice()), (&["goal".to_string()][..], &["goal".to_string()][..]));
     assert_eq!((&g.attempts[0], &g.obstructions[0], &g.counterexamples[0], &g.tasks[0].0), (&"try".into(), &"obs".into(), &"cex".into(), &"tk".into()));
     assert!(g.ready && !o.iter().find(|o| o.id == "goal").unwrap().ready);
+    assert!(g.counterexamples.iter().any(|id| id == "cex-candidate"));
+    assert_eq!(ix.node("goal").unwrap().math_status, MathStatus::Open);
+    let obstructions = insight::obstruction_map(&ix);
+    let candidate = obstructions.iter().find(|row| row.id == "cex-candidate").unwrap();
+    assert_eq!(candidate.target, "goal");
+    assert_eq!(candidate.affects, [(EdgeKind::RelatedTo, "gap".into())]);
 }
 
 // --- Index integrity -----------------------------------------------------------------------------
@@ -809,4 +831,22 @@ fn git_history_is_readable() {
     assert_eq!((log.len(), log[0].subject.as_str(), log[0].author.as_str()), (1, "First step", "T"));
     assert!(mathres_core::git::diff(&f.p.root, None, Some(&log[0].hash)).unwrap().contains("+one"));
     assert!(mathres_core::git::diff(&f.p.root, Some("a.md"), None).unwrap().contains("+two"));
+    let (nested, _) = Project::init(&f.p.root.join("ledger"), "Nested", "").unwrap();
+    let path = "ledger/.mathres/nodes/lem-commit.json";
+    f.raw(path, r#"{"id":"lem-commit","type":"lemma","title":"A result","statement":"Before","proof_file":"proof.md"}"#);
+    f.raw("ledger/proof.md", "Before proof");
+    assert!(git(&["add", "ledger"]).unwrap().status.success());
+    assert!(git(&["commit", "-q", "-m", "Record initial assertion"]).unwrap().status.success());
+    f.raw(path, r#"{"id":"lem-commit","type":"lemma","title":"A result","statement":"After","proof_file":"proof.md","depends_on":["hyp-input"]}"#);
+    f.raw("ledger/proof.md", "After proof");
+    assert!(git(&["add", "ledger"]).unwrap().status.success());
+    assert!(git(&["commit", "-q", "-m", "Revise assertion"]).unwrap().status.success());
+    f.raw("ledger/proof.md", "Working tree proof");
+    let commits = mathres_core::git::log(&nested.root, None, 2).unwrap();
+    let review = mathres_core::git::compare_project(&nested, &commits[1].hash, &commits[0].hash).unwrap();
+    let change = review.changes.iter().find(|change| change.id == "lem-commit").unwrap();
+    assert!(change.proof_changed);
+    assert!(change.fields.iter().any(|field| field.name == "statement" && field.incoming == Some(json!("After"))));
+    assert!(change.fields.iter().any(|field| field.name == "depends_on" && field.incoming == Some(json!(["hyp-input"]))));
+    assert_eq!(fs::read_to_string(nested.root.join("proof.md")).unwrap(), "Working tree proof");
 }

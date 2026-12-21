@@ -75,6 +75,129 @@ fn shot(h: &mut H, name: &str) {
 }
 
 #[test]
+fn manuscript_exports_project_records_equations_citations_and_figures() {
+    use crate::manuscript::{Item, Outline};
+
+    let (temp, mut h) = demo();
+    let project = Project::open(temp.path()).unwrap();
+    act(&mut h, Act::Open(Tab::Manuscript));
+    assert!(h.query_by_label("Add section").is_some());
+    std::fs::write(temp.path().join("drawing.png"), b"figure contents").unwrap();
+    let (_, revision) = Outline::load(&project).unwrap();
+    let outline = Outline {
+        title: "A & B".into(),
+        author: "Research team".into(),
+        items: vec![
+            Item::Section {
+                title: "Introduction".into(),
+                body: "See [[lem-trivial-cycle]] and [[ref-lagarias-1985]].\n\n$$x=1\\label{one}$$\n\nSee \\eqref{one}.".into(),
+            },
+            Item::Record { id: "lem-trivial-cycle".into(), proof: false },
+            Item::Figure { file: "drawing.png".into(), caption: "Cycle".into() },
+        ],
+    };
+    outline.save(&project, &revision).unwrap();
+    assert_eq!(Outline::load(&project).unwrap().0, outline);
+    assert!(outline.save(&project, &revision).is_err());
+    let plan = bundle::plan(&project, &Index::load(&project)).unwrap();
+    assert!(!plan.files["drawing.png"].required_by.is_empty());
+    let destination = temp.path().join("paper");
+    outline.export(&project, &Index::load(&project), &destination).unwrap();
+    let tex = std::fs::read_to_string(destination.join("manuscript.tex")).unwrap();
+    for pattern in [r"A \& B", r"\hyperref[record:lem-trivial-cycle]", r"\label{section-0:one}", r"\eqref{section-0:one}", r"\cite{", "figures/figure-3.png"] {
+        assert!(tex.contains(pattern), "{pattern} is missing from {tex}");
+    }
+    assert!(std::fs::read_to_string(destination.join("references.bib")).unwrap().contains("Lagarias"));
+    assert_eq!(std::fs::read(destination.join("figures/figure-3.png")).unwrap(), b"figure contents");
+}
+
+#[test]
+fn context_handoff_prefills_a_task_without_publishing_it() {
+    let (dir, mut h) = demo();
+    let project = Project::open(dir.path()).unwrap();
+    act(&mut h, Act::Open(Tab::Handoff));
+    let context = h.state().v.handoff.result.as_ref().unwrap().as_ref().unwrap().text.clone();
+    h.get_by_label("Create task from handoff").click();
+    h.run_steps(5);
+    assert!(h.query_by_label("Attached context handoff").is_some());
+    assert!(agent_tasks::list(&project).unwrap().0.is_empty());
+    for (label, value) in [("Objective", "Check the selected result"), ("Acceptance criteria", "Record the check")] {
+        h.get_by_label(label).focus();
+        h.run_steps(2);
+        h.event(eframe::egui::Event::Text(value.into()));
+        h.run_steps(2);
+    }
+    h.get_by_label("Publish task").click();
+    h.run_steps(5);
+    let (tasks, errors) = agent_tasks::list(&project).unwrap();
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].status, agent_tasks::Status::Ready);
+    assert_eq!(tasks[0].brief.context, context);
+    assert_eq!(tasks[0].brief.objective, "Check the selected result");
+}
+
+#[test]
+fn handoff_queue_round_trips_between_app_and_external_writer() {
+    let (t, mut h) = demo();
+    let project = Project::open(t.path()).unwrap();
+    let cli = std::env::var_os("MATHLEDGER_QUEUE_TEST_CLI").map(PathBuf::from);
+    let command = |args: &[&str]| {
+        let output = std::process::Command::new(cli.as_ref().unwrap()).current_dir(t.path()).args(args).arg("--json").output().unwrap();
+        assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    act(&mut h, Act::Open(Tab::Handoff));
+    h.get_by_label("Task queue").click();
+    h.run_steps(3);
+    let publish = |h: &mut H, title: &str| {
+        h.get_by_label("New agent task").click();
+        h.run_steps(3);
+        for (label, value) in [("Task title", title), ("Objective", "Add a worked example"), ("Relevant paths (one per line)", "worked.md"),
+            ("Constraints", "Use the local project"), ("Acceptance criteria", "The worked example is present")] {
+            h.get_by_label(label).focus();
+            h.run_steps(2);
+            h.event(eframe::egui::Event::Text(value.into()));
+            h.run_steps(2);
+        }
+        h.get_by_label("Publish task").click();
+        h.run_steps(5);
+        agent_tasks::list(&project).unwrap().0.into_iter().find(|task| task.brief.title == title).unwrap()
+    };
+    let task = publish(&mut h, "Write the worked example");
+    assert!(h.query_by_label("Copy agent prompt").is_some());
+    std::fs::write(t.path().join("worked.md"), "# Worked example\n").unwrap();
+    if cli.is_some() {
+        assert_eq!(command(&["agent-task", "list", "--status", "ready"])[0]["id"], task.id);
+        assert_eq!(command(&["agent-task", "show", &task.id])["brief"]["acceptance"], "The worked example is present");
+        command(&["agent-task", "start", &task.id, "--expect-revision", "0"]);
+        command(&["agent-task", "complete", &task.id, "--expect-revision", "1", "--work", "worked.md", "--verified", "Verified worked example"]);
+    } else {
+        agent_tasks::update(&project, &task.id, agent_tasks::Update {
+            status: agent_tasks::Status::Complete, work: "worked.md".into(), verified: "Verified worked example".into(), ..Default::default()
+        }, Some(0)).unwrap();
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while h.query_by_label("Verified worked example").is_none() {
+        assert!(Instant::now() < deadline, "the app must display the external completion details");
+        std::thread::sleep(Duration::from_millis(30));
+        h.step();
+    }
+    assert!(h.query_by_label("Complete · Write the worked example").is_some());
+    let second = publish(&mut h, "Check an existing example");
+    h.get_by_label("Mark complete").click();
+    h.run_steps(3);
+    h.get_by_label("Acceptance criteria are met").click_accesskit();
+    h.run_steps(3);
+    h.get_by_label("Save queue update").click_accesskit();
+    h.run_steps(5);
+    assert_eq!(agent_tasks::get(&project, &second.id).unwrap().status, agent_tasks::Status::Complete);
+    if cli.is_some() {
+        assert_eq!(command(&["agent-task", "show", &second.id])["status"], "complete");
+    }
+}
+
+#[test]
 fn every_view_renders() {
     let (_t, mut h) = demo();
     for (t, _, n) in Tab::MAIN {
@@ -104,7 +227,133 @@ fn every_view_renders() {
     act(&mut h, Act::Source(lean, Some(5)));
     shot(&mut h, "Source");
     act(&mut h, Act::Open(Tab::History));
+    act(&mut h, Act::Open(Tab::Checkpoints));
+    act(&mut h, Act::Open(Tab::ShareProject));
     assert!(h.state().session.as_ref().unwrap().unsaved().next().is_none(), "viewing must not modify anything");
+}
+
+#[test]
+fn runs_pick_up_external_updates_and_show_them_in_daily_activity() {
+    let (t, mut h) = demo();
+    let project = Project::open(t.path()).unwrap();
+    act(&mut h, Act::Open(Tab::Runs));
+    h.get_by_label("New run").click();
+    h.run_steps(3);
+    h.get_by_label("Title").focus();
+    h.run_steps(2);
+    h.event(eframe::egui::Event::Text("Compare bounds".into()));
+    h.run_steps(2);
+    h.get_by_label("Start run").click();
+    h.run_steps(3);
+    let run = runs::list(&project).unwrap().0.pop().unwrap();
+    assert_eq!(run.title, "Compare bounds");
+
+    let event = runs::log(&project, &run.id, "Main approach", "", None, Some("Agent"), None).unwrap();
+    runs::log(&project, &run.id, "Try another estimate", "", Some(&event.id), Some("Agent"), None).unwrap();
+    let start = Instant::now();
+    loop {
+        std::thread::sleep(Duration::from_millis(20));
+        h.step();
+        if h.query_by_label("Try another estimate").is_some() {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(5), "external run update should appear without reopening the tab");
+    }
+    h.get_by_label("Stop run").click();
+    h.run_steps(4);
+    assert!(runs::get(&project, &run.id).unwrap().stopped_at.is_some());
+    act(&mut h, Act::Open(Tab::DailyActivity));
+    h.get_by_label("Try another estimate");
+    h.get_by_label("Run stopped");
+}
+
+#[test]
+fn lean_notation_can_be_previewed_and_inserted_into_a_proof() {
+    let (_t, mut h) = demo();
+    let session = h.state().session.as_ref().unwrap();
+    let path = session.ix.docs.keys().find(|path| path.starts_with(".mathres/proofs/")).unwrap().clone();
+    act(&mut h, Act::Open(Tab::Doc(path.clone())));
+    h.get_by_label("Paste Lean notation").click();
+    h.run_steps(3);
+    h.event(eframe::egui::Event::Text("∀ x : ℝ, x ≥ 0".into()));
+    h.run_steps(3);
+    h.get_by_label("Insert notation").click();
+    h.run_steps(4);
+    assert!(h.state().session.as_ref().unwrap().docs[&path].draft.contains(r"\mathbb{R}"));
+}
+
+#[test]
+fn math_picker_inserts_saved_project_notation() {
+    let (_t, mut h) = demo();
+    let session = h.state_mut().session.as_mut().unwrap();
+    let mut manifest = session.p.manifest.clone();
+    notation::set(&mut manifest, &[notation::Notation {
+        name: "Mandelbrot set notation".into(),
+        tex: r"\mathcal{M}".into(),
+        aliases: "mandelbrot".into(),
+        record: "def-shortcut-map".into(),
+    }]);
+    session.save_manifest(manifest).unwrap();
+    let path = session.ix.docs.keys().find(|path| path.starts_with(".mathres/proofs/")).unwrap().clone();
+    act(&mut h, Act::Click(crate::mathview::Click::Notation(r"\mathcal{M} \subset \mathbb{C}".into())));
+    h.get_by_label("Open definition · def-shortcut-map").click();
+    h.run_steps(4);
+    assert!(h.state().session.as_ref().unwrap().records.contains_key("def-shortcut-map"));
+    act(&mut h, Act::Open(Tab::Doc(path.clone())));
+    h.get_by_label("Insert Math").click();
+    h.run_steps(4);
+    h.get_by_label("Mandelbrot set notation").click();
+    h.run_steps(4);
+    assert!(h.state().session.as_ref().unwrap().docs[&path].draft.contains(r"$\mathcal{M}$"));
+}
+
+#[test]
+fn math_picker_inserts_a_formula_from_an_existing_definition() {
+    let (_dir, mut h) = demo();
+    let path = h.state().session.as_ref().unwrap().ix.docs.keys()
+        .find(|path| path.starts_with(".mathres/proofs/")).unwrap().clone();
+    act(&mut h, Act::Open(Tab::Doc(path.clone())));
+    h.get_by_label("Insert Math").click();
+    h.run_steps(4);
+    h.event(eframe::egui::Event::Text("Shortcut Collatz map".into()));
+    h.run_steps(4);
+    assert!(h.query_by_label("Shortcut Collatz map").is_some());
+    h.get_by_label("Insert formula").click();
+    h.run_steps(4);
+    let draft = &h.state().session.as_ref().unwrap().docs[&path].draft;
+    assert!(draft.contains(r"$T(n) = \begin{cases}"), "{draft}");
+}
+
+#[test]
+fn a_proof_gap_task_keeps_its_source_anchor_after_lines_move() {
+    let (dir, mut h) = demo();
+    let path = "gap-test.md";
+    std::fs::write(dir.path().join(path), "Lead-in\nUniform bound still needed.\n").unwrap();
+    act(&mut h, Act::CaptureProofGap(passage::Passage {
+        path: path.into(), line: 2, excerpt: "Uniform bound still needed.".into(),
+    }));
+    let session = h.state().session.as_ref().unwrap();
+    let task = session.ix.tasks().find(|task| task.tags.iter().any(|tag| tag == "proof-gap")).unwrap();
+    let anchor = passage::Passage::from_task(task).unwrap();
+    assert_eq!(anchor.locate(&session.p).unwrap(), 2);
+    std::fs::write(dir.path().join(path), "New heading\nLead-in\nUniform bound still needed.\n").unwrap();
+    assert_eq!(anchor.locate(&session.p).unwrap(), 3);
+    assert!(h.query_by_label("Proof passage · gap-test.md:2").is_some());
+}
+
+#[test]
+fn a_passage_search_finds_records_and_explains_the_overlap() {
+    let (_t, mut h) = demo();
+    act(&mut h, Act::SearchPassage("Collatz trajectories and stopping time".into()));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if h.query_by_label("Collatz conjecture").is_some() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "related passage results should include the conjecture");
+        std::thread::sleep(Duration::from_millis(20));
+        h.step();
+    }
 }
 
 #[test]
@@ -229,6 +478,35 @@ fn project_markdown_links_open_inside_the_app() {
     assert!(!h.state().session.as_ref().unwrap().docs.contains_key("../outside.md"));
     act(&mut h, Act::Click(crate::mathview::Click::Url("https://example.com".into())));
     assert!(h.query_by_label("External link").is_some());
+    assert!(h.query_by_label("Open in browser").is_some());
+}
+
+#[test]
+fn a_literature_link_opens_the_saved_annotation_inside_the_project() {
+    let (dir, mut h) = demo();
+    let project = Project::open(dir.path()).unwrap();
+    let reference = "ref-lagarias-1985";
+    let rel = Project::record_rel(RecordKind::Reference, reference);
+    let path = dir.path().join(&rel);
+    let bytes = std::fs::read(&path).unwrap();
+    let mut record: Reference = serde_json::from_slice(&bytes).unwrap();
+    literature::set_annotations(&mut record, &[literature::Annotation {
+        id: "note-page-3".into(), locator: "Theorem 2, page 3".into(),
+        note: "Check the original assumptions.".into(), ..Default::default()
+    }]);
+    project.save_record(&Record::Reference(record), Some(&rel), &Expect::Hash(fsx::hash(&bytes))).unwrap();
+    h.state_mut().session.as_mut().unwrap().refresh(&[rel]);
+    until(&mut h, "saved annotation is indexed", |app| {
+        app.session.as_ref().and_then(|session| session.ix.get(reference)).is_some_and(|record| {
+            matches!(record.as_ref(), Record::Reference(reference) if literature::annotations(reference).iter().any(|note| note.id == "note-page-3"))
+        })
+    });
+    act(&mut h, Act::Click(crate::mathview::Click::Url(format!("mathledger-ref:{reference}#note-page-3"))));
+    until(&mut h, "linked reference opens", |app| {
+        app.session.as_ref().is_some_and(|session| session.records.contains_key(reference))
+    });
+    assert!(h.query_by_label("Copy annotation link").is_some());
+    assert!(h.query_by_label("External link").is_none());
 }
 
 #[test]

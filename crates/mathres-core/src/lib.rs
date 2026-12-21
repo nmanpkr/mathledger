@@ -2,7 +2,13 @@
 //!
 //! This crate has no UI dependency, performs no network access, and never invokes an LLM.
 
+pub mod agent_tasks;
+pub mod application;
+pub mod bundle;
+pub mod bundle_review;
+mod bundle_zip;
 pub mod context;
+pub mod counterexample;
 pub mod fsx;
 pub mod git;
 pub mod graph;
@@ -10,12 +16,21 @@ pub mod ids;
 pub mod index;
 pub mod insight;
 pub mod lean;
+pub mod lean_review;
+pub mod literature;
 pub mod model;
+pub mod notation;
+pub mod passage;
 pub mod project;
+pub mod reproduction;
+pub mod replay;
+pub mod run_promotion;
+pub mod runs;
 pub mod schema;
 pub mod search;
 pub mod snapshot;
 pub mod sync;
+pub mod unlocks;
 pub mod validate;
 pub mod verify;
 

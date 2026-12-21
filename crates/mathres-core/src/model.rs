@@ -776,6 +776,7 @@ impl Record {
                 many(&n.depends_on, Dependency);
                 many(&n.references, Citation);
                 many(&n.tasks, TaskLink);
+                many(&crate::counterexample::get(n).targets, CounterexampleTarget);
                 let mut ids = vec![];
                 n.strategies.iter().flat_map(|s| &s.requires).for_each(|r| r.ids(&mut ids));
                 many(&ids, StrategyRequirement);
@@ -828,6 +829,7 @@ pub enum RefRole {
     Citation,
     TaskLink,
     FailureTarget,
+    CounterexampleTarget,
     Counterexample,
     Alternative,
     TaskRecord,
@@ -851,6 +853,7 @@ impl RefRole {
             Citation => "cites this",
             TaskLink => "links this task",
             FailureTarget => "failed attempt at this",
+            CounterexampleTarget => "candidate counterexample to this",
             Counterexample => "uses this counterexample",
             Alternative => "lists this as alternative",
             TaskRecord => "task about this",

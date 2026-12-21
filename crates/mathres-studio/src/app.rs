@@ -27,8 +27,14 @@ pub enum Tab {
     Experiments,
     References,
     Journal,
+    Runs,
+    DailyActivity,
+    ShareProject,
+    Manuscript,
+    Unlocks,
     Milestones,
     History,
+    Checkpoints,
     Verification,
     Diagnostics,
     Handoff,
@@ -51,10 +57,13 @@ impl Tab {
         (Tab::Experiments, "∿", "Experiments"),
         (Tab::References, "❝", "References"),
         (Tab::Journal, "✎", "Journal"),
+        (Tab::Unlocks, "↗", "Unlocks"),
         (Tab::Milestones, "◆", "Milestones"),
         (Tab::Verification, "✔", "Verification"),
         (Tab::Diagnostics, "⚠", "Diagnostics"),
         (Tab::Handoff, "⇪", "Handoff"),
+        (Tab::Runs, "▷", "Runs"),
+        (Tab::DailyActivity, "◷", "Daily"),
     ];
     pub fn title(&self) -> String {
         match self {
@@ -64,6 +73,11 @@ impl Tab {
             Tab::Obstructions => "Failures & Obstructions".into(),
             Tab::Handoff => "AI Handoff".into(),
             Tab::History => "Git History".into(),
+            Tab::Checkpoints => "Compare Checkpoints".into(),
+            Tab::DailyActivity => "Daily Activity".into(),
+            Tab::ShareProject => "Share Project".into(),
+            Tab::Manuscript => "Manuscript".into(),
+            Tab::Unlocks => "What This Unlocks".into(),
             Tab::Record(s) => s.clone(),
             Tab::Doc(s) | Tab::Source(s) => s.rsplit('/').next().unwrap_or(s).into(),
             t => format!("{t:?}"),
@@ -77,7 +91,9 @@ pub enum Act {
     Select(String),
     ShowInGraph(String),
     Frontier(String),
+    Unlocks(String),
     NewNode(Option<NodeType>, Option<[f32; 2]>),
+    NewCounterexample(String),
     New(RecordKind),
     NewMilestone,
     AskDelete(Vec<String>),
@@ -85,6 +101,8 @@ pub enum Act {
     Handoff(Vec<String>),
     Source(String, Option<usize>),
     InspectLeanLine(String, usize),
+    SearchPassage(String),
+    CaptureProofGap(passage::Passage),
     Click(Click),
     CloseTab(Tab),
 }
@@ -135,6 +153,7 @@ enum Side {
 }
 
 pub(crate) enum Dialog {
+    Notation(String),
     NewProject { dir: String, title: String, desc: String },
     Agents,
     Migrate(Box<Project>),
@@ -164,6 +183,10 @@ pub struct App {
     side_open: bool,
     by_area: bool,
     search: String,
+    related_search: bool,
+    related_submit: bool,
+    related_hits: Vec<search::RelatedHit>,
+    related_worker: Option<std::sync::mpsc::Receiver<Vec<search::RelatedHit>>>,
     focus_search: bool,
     palette: Option<Palette>,
     pub(crate) dialog: Option<Dialog>,
@@ -201,6 +224,10 @@ impl App {
             side_open: true,
             by_area: false,
             search: String::new(),
+            related_search: false,
+            related_submit: false,
+            related_hits: vec![],
+            related_worker: None,
             focus_search: false,
             palette: None,
             dialog: None,
@@ -227,6 +254,8 @@ impl App {
         project::remember(&p.root);
         self.recent = project::recent();
         self.v = views::Views::default();
+        self.related_worker = None;
+        self.related_hits.clear();
         self.dock = load_dock(&p.manifest.project_id).unwrap_or_else(default_dock);
         if let Some((t, ..)) = Tab::MAIN.iter().find(|(_, _, n)| n.eq_ignore_ascii_case(&p.manifest.preferences.default_tab)) {
             self.show_tab(t.clone());
@@ -365,7 +394,61 @@ impl App {
                     s.select(&id);
                     self.v.lean_line = None;
                 }
+                Act::NewCounterexample(target) => {
+                    let Some(claim) = s.ix.node(&target) else { continue };
+                    let title = format!("Candidate counterexample to {}", claim.title);
+                    let id = ids::generate("cex", &claim.id, |id| s.ix.exists(id));
+                    let mut node = Node { id: id.clone(), title, kind: NodeType::Counterexample, created: fsx::now(), ..Default::default() };
+                    counterexample::set(&mut node, &counterexample::Candidate { targets: vec![target], ..Default::default() });
+                    if s.create(Record::Node(node)) {
+                        self.acts.push(Act::Open(Tab::Record(id)));
+                    }
+                }
+                Act::CaptureProofGap(anchor) => {
+                    let title = "Resolve proof gap";
+                    let id = ids::generate("task", title, |id| s.ix.exists(id));
+                    let mut task = Task {
+                        id: id.clone(), title: title.into(), description: anchor.excerpt.clone(),
+                        tags: vec!["proof-gap".into()], created: fsx::now(), modified: fsx::now(), ..Default::default()
+                    };
+                    if let Some(owner) = anchor.path.strip_prefix(".mathres/proofs/").and_then(|path| path.strip_suffix(".md")) {
+                        if s.ix.node(owner).is_some() {
+                            task.records.push(owner.into());
+                        }
+                    }
+                    anchor.attach(&mut task);
+                    if s.create(Record::Task(task)) {
+                        self.acts.push(Act::Open(Tab::Record(id)));
+                    }
+                }
+                Act::Click(Click::Notation(text)) => {
+                    self.dialog = Some(Dialog::Notation(text.chars().take(2400).collect()));
+                }
+                Act::SearchPassage(text) | Act::Click(Click::Search(text)) => {
+                    self.search = text.chars().take(2400).collect();
+                    self.side = Side::Search;
+                    self.side_open = true;
+                    self.related_search = true;
+                    self.related_submit = true;
+                }
+                Act::Unlocks(id) => {
+                    self.v.unlocks.subject = Some(id);
+                    self.show_tab(Tab::Unlocks);
+                }
                 Act::Click(Click::Url(u)) => {
+                    if let Some((reference, annotation)) = u.strip_prefix("mathledger-ref:").and_then(|link| link.split_once('#')) {
+                        let found = s.ix.get(reference).is_some_and(|record| match record.as_ref() {
+                            Record::Reference(reference) => literature::annotations(reference).iter().any(|note| note.id == annotation),
+                            _ => false,
+                        });
+                        if found {
+                            self.v.literature_target = Some((reference.into(), annotation.into()));
+                            self.acts.push(Act::Open(Tab::Record(reference.into())));
+                        } else {
+                            s.toast(format!("Literature annotation is missing: {reference}#{annotation}"), true);
+                        }
+                        continue;
+                    }
                     if u.contains(':') || u.starts_with("//") {
                         // External links in project files are untrusted: show the target before opening.
                         self.v.url = Some(u);
@@ -529,8 +612,14 @@ impl egui_dock::TabViewer for Viewer<'_> {
                         Tab::Experiments => views::experiments(cx, ui),
                         Tab::References => views::references(cx, ui),
                         Tab::Journal => views::journal(cx, ui),
+                        Tab::Runs => crate::run_view::run_tab(cx, ui),
+                        Tab::DailyActivity => crate::run_view::daily_tab(cx, ui),
+                        Tab::ShareProject => crate::share_view::ui(cx, ui),
+                        Tab::Manuscript => crate::manuscript_view::ui(cx, ui),
+                        Tab::Unlocks => crate::unlock_view::ui(cx, ui),
                         Tab::Milestones => views::milestones(cx, ui),
                         Tab::History => views::history(cx, ui),
+                        Tab::Checkpoints => crate::checkpoint_view::ui(cx, ui),
                         Tab::Verification => views::verification(cx, ui),
                         _ => editor::inspector(cx, ui),
                     })
@@ -635,6 +724,12 @@ impl App {
                 if ui.button("Project settings…").clicked() {
                     self.settings();
                 }
+                if ui.button("Share Project…").clicked() && self.session.is_some() {
+                    self.show_tab(Tab::ShareProject);
+                }
+                if ui.button("Manuscript").clicked() && self.session.is_some() {
+                    self.show_tab(Tab::Manuscript);
+                }
                 if ui.button("AGENTS.md integration…").clicked() {
                     self.dialog = Some(Dialog::Agents);
                 }
@@ -666,7 +761,7 @@ impl App {
                         self.show_tab(t.clone());
                     }
                 }
-                for t in [Tab::Inspector, Tab::Console, Tab::History] {
+                for t in [Tab::Inspector, Tab::Console, Tab::History, Tab::Checkpoints] {
                     if ui.button(format!("▫  {}", t.title())).clicked() {
                         self.show_tab(t);
                     }
@@ -812,6 +907,62 @@ impl App {
 
     fn search_panel(&mut self, ui: &mut Ui) {
         let Some(s) = &mut self.session else { return };
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.related_search, false, "Search");
+            ui.selectable_value(&mut self.related_search, true, "Related passage");
+        });
+        if self.related_search {
+            let field = ui.add(TextEdit::multiline(&mut self.search).hint_text("Paste a passage or equation").desired_width(f32::INFINITY).desired_rows(3));
+            if std::mem::take(&mut self.focus_search) {
+                field.request_focus();
+            }
+            let submit = std::mem::take(&mut self.related_submit);
+            if (ui.button("Find related").clicked() || submit) && !self.search.trim().is_empty() {
+                let (out, input) = std::sync::mpsc::channel();
+                let project = s.p.clone();
+                let ix = s.ix.clone();
+                let query: String = self.search.chars().take(2400).collect();
+                let ctx = ui.ctx().clone();
+                self.related_hits.clear();
+                self.related_worker = Some(input);
+                std::thread::spawn(move || {
+                    let hits = search::related(&project, &ix, &query, 100);
+                    let _ = out.send(hits);
+                    ctx.request_repaint();
+                });
+            }
+            if let Some(worker) = &self.related_worker {
+                match worker.try_recv() {
+                    Ok(hits) => {
+                        self.related_hits = hits;
+                        self.related_worker = None;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        ui.spinner();
+                        return;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => self.related_worker = None,
+                }
+            }
+            if !self.related_hits.is_empty() {
+                ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                    for hit in &self.related_hits {
+                        if ui.link(&hit.title).clicked() {
+                            if let Some(id) = &hit.record {
+                                self.acts.push(Act::Select(id.clone()));
+                            } else if let Some(path) = &hit.path {
+                                self.acts.push(Act::Source(path.clone(), None));
+                            }
+                        }
+                        ui.weak(format!("Matched {}", hit.terms.join(", ")));
+                        ui.separator();
+                    }
+                });
+            } else {
+                ui.weak("Matches use shared words, symbols, and saved notation.");
+            }
+            return;
+        }
         let r = ui.add(TextEdit::singleline(&mut self.search).hint_text("Search records and proofs").desired_width(f32::INFINITY));
         if std::mem::take(&mut self.focus_search) {
             r.request_focus();
@@ -1100,10 +1251,12 @@ impl App {
                 ui.label("This link comes from a project file and opens outside the application:");
                 ui.add(egui::Label::new(RichText::new(&u).monospace()).wrap());
                 ui.horizontal(|ui| {
-                    let web = u.starts_with("https://") || u.starts_with("http://");
+                    let web = crate::browser::is_web(&u);
                     if ui.add_enabled(web, Button::new("Open in browser")).clicked() {
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(&u));
-                        self.v.url = None;
+                        match crate::browser::open(&u) {
+                            Ok(()) => self.v.url = None,
+                            Err(error) => self.v.url_error = Some((u.clone(), error.to_string())),
+                        }
                     }
                     if ui.button("Copy").clicked() {
                         ui.ctx().copy_text(u.clone());
@@ -1113,9 +1266,17 @@ impl App {
                         self.v.url = None;
                     }
                 });
+                if let Some((target, error)) = &self.v.url_error {
+                    if target == &u {
+                        ui.colored_label(theme::color(Tone::Red), format!("Could not open the browser: {error}"));
+                    }
+                }
             });
             if r.should_close() {
                 self.v.url = None;
+            }
+            if self.v.url.is_none() {
+                self.v.url_error = None;
             }
         }
         let Some(mut d) = self.dialog.take() else { return };
@@ -1142,6 +1303,34 @@ impl App {
             .inner
         };
         match d {
+            Dialog::Notation(query) => {
+                ui.heading("Project notation");
+                let label = ui.label("Symbol, name, or passage");
+                ui.add(TextEdit::singleline(query).desired_width(f32::INFINITY)).labelled_by(label.id);
+                let Some(session) = self.session.as_ref() else { return false };
+                let items = notation::lookup(&session.p.manifest, query);
+                let mut wanted = None;
+                ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                    if items.is_empty() {
+                        ui.weak("No saved notation matches.");
+                    }
+                    for item in &items {
+                        ui.separator();
+                        ui.strong(&item.name);
+                        let mut renderer = Renderer { cache: &mut self.math, size: 16.0, click: None, title: &|_| None };
+                        renderer.show(ui, &format!("$$\n{}\n$$", item.tex));
+                        ui.monospace(&item.tex);
+                        if session.ix.exists(&item.record) && ui.link(format!("Open definition · {}", item.record)).clicked() {
+                            wanted = Some(item.record.clone());
+                        }
+                    }
+                });
+                if let Some(id) = wanted {
+                    self.acts.push(Act::Open(Tab::Record(id)));
+                    return false;
+                }
+                !ui.button("Close").clicked()
+            }
             Dialog::NewProject { dir, title, desc } => {
                 ui.heading("New research project");
                 ui.weak("Adds a manifest and a .mathres directory. Existing files are never modified, so this also works inside a Lean, Rust or Python repository.");
@@ -1343,6 +1532,8 @@ impl App {
                     ui.add(TextEdit::singleline(&mut m.title).desired_width(f32::INFINITY));
                     ui.label("Description");
                     ui.add(TextEdit::multiline(&mut m.description).desired_rows(2).desired_width(f32::INFINITY));
+                    theme::section(ui, "Project notation");
+                    crate::math_input::notation_settings(ui, m);
                     theme::section(ui, "Objectives (the first is the primary objective)");
                     let mut remove = None;
                     for (i, o) in m.objectives.iter_mut().enumerate() {

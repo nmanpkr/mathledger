@@ -31,6 +31,8 @@ pub struct MathCache {
 pub enum Click {
     Record(String),
     Url(String),
+    Search(String),
+    Notation(String),
 }
 
 const PAD: f32 = 1.0;
@@ -227,7 +229,17 @@ impl Renderer<'_> {
             Some(Ok(f)) => {
                 let avail = ui.available_width();
                 let lab = if number.is_some() { 44.0 } else { 0.0 };
-                let (rect, _) = ui.allocate_exact_size(vec2(avail, f.size.y + 8.0), Sense::hover());
+                let (rect, response) = ui.allocate_exact_size(vec2(avail, f.size.y + 8.0), Sense::click());
+                response.context_menu(|ui| {
+                    if ui.button("Look up notation").clicked() {
+                        self.click = Some(Click::Notation(tex.into()));
+                        ui.close();
+                    }
+                    if ui.button("Find related to this equation").clicked() {
+                        self.click = Some(Click::Search(tex.into()));
+                        ui.close();
+                    }
+                });
                 // Shrink over-wide formulas instead of clipping them.
                 let k = ((avail - lab) / f.size.x).clamp(0.35, 1.0);
                 let r = Rect::from_center_size(pos2(rect.center().x - lab / 2.0, rect.center().y), f.size * k);
@@ -249,7 +261,7 @@ impl Renderer<'_> {
     fn flow(&mut self, ui: &mut Ui, v: &[Inline], size: f32, bold: bool) {
         enum Item {
             Word(Arc<egui::Galley>, f32, Option<usize>),
-            Math(Formula),
+            Math(Formula, String),
             Space(f32),
             Break,
         }
@@ -306,7 +318,7 @@ impl Renderer<'_> {
                     words(&mut items, &label, FontId::new(size, theme::serif()), c, Some(links.len() - 1));
                 }
                 Inline::Math(tex) => match self.cache.formula(ui.ctx(), tex, false, size * 1.02) {
-                    Some(Ok(f)) => items.push(Item::Math(f)),
+                    Some(Ok(f)) => items.push(Item::Math(f, tex.clone())),
                     r => {
                         let c = if r.is_some() { theme::color(Tone::Red) } else { theme::DIM };
                         words(&mut items, &format!("${tex}$"), FontId::monospace(size * 0.88), c, None);
@@ -324,7 +336,7 @@ impl Renderer<'_> {
         struct Placed(usize, f32);
         let wh = |i: &Item| match i {
             Item::Word(g, a, _) => (g.size().x, *a, g.size().y - a),
-            Item::Math(f) => {
+            Item::Math(f, _) => {
                 let k = (width / f.size.x).min(1.0);
                 (f.size.x * k, f.ascent * k, (f.size.y - f.ascent) * k)
             }
@@ -376,16 +388,76 @@ impl Renderer<'_> {
             .collect();
         let height: f32 = metrics.iter().map(|(a, d)| a + d + lead).sum();
         let used = lines.iter().filter_map(|l| l.last().map(|Placed(j, x)| x + wh(&items[*j]).0)).fold(0.0, f32::max);
-        let (rect, resp) = ui.allocate_exact_size(vec2(used.min(width), height), Sense::hover());
+        let (rect, resp) = ui.allocate_exact_size(vec2(used.min(width), height), Sense::click_and_drag());
         if !ui.is_rect_visible(rect) {
             return;
         }
         let id = resp.id;
+        let selection_id = egui::Id::unique("rendered-math-selection");
+        let mut selection = ui.data(|data| data.get_temp::<(egui::Id, usize, usize)>(selection_id));
+        if resp.dragged_by(egui::PointerButton::Primary) || resp.drag_started_by(egui::PointerButton::Primary) {
+            let closest = |point: Pos2| {
+                let mut y = rect.top();
+                let mut closest = None::<(usize, f32)>;
+                for (row, &(a, d)) in lines.iter().zip(&metrics) {
+                    for Placed(index, x) in row {
+                        let left = rect.left() + x;
+                        let right = left + wh(&items[*index]).0;
+                        let distance = (point.x - point.x.clamp(left, right)).powi(2)
+                            + (point.y - point.y.clamp(y, y + a + d + lead)).powi(2);
+                        if closest.is_none_or(|(_, best)| distance < best) {
+                            closest = Some((*index, distance));
+                        }
+                    }
+                    y += a + d + lead;
+                }
+                closest.map(|(index, _)| index)
+            };
+            if let Some(end) = resp.interact_pointer_pos().and_then(closest) {
+                let first = selection.filter(|(selected, _, _)| *selected == id).map(|(_, anchor, _)| anchor);
+                let start = if resp.drag_started_by(egui::PointerButton::Primary) || first.is_none() {
+                    ui.input(|input| input.pointer.press_origin()).and_then(closest).unwrap_or(end)
+                } else {
+                    first.unwrap_or(end)
+                };
+                selection = Some((id, start, end));
+                ui.data_mut(|data| data.insert_temp(selection_id, (id, start, end)));
+            }
+        } else if resp.clicked_by(egui::PointerButton::Primary) {
+            ui.data_mut(|data| data.remove::<(egui::Id, usize, usize)>(selection_id));
+            selection = None;
+        }
+        let selected = selection.filter(|(selected, _, _)| *selected == id)
+            .and_then(|(_, a, b)| (!items.is_empty() && a < items.len() && b < items.len()).then_some(a.min(b)..=a.max(b)));
+        resp.context_menu(|ui| {
+            let label = if selected.is_some() { "Find related to selection" } else { "Find related to this passage" };
+            let search = ui.button(label).clicked();
+            let notation = ui.button("Look up notation").clicked();
+            if search || notation {
+                let mut passage = String::new();
+                let items = selected.as_ref().map_or(items.as_slice(), |range| &items[range.clone()]);
+                for item in items {
+                    match item {
+                        Item::Word(g, ..) => passage.push_str(g.text()),
+                        Item::Math(_, tex) => passage.push_str(&format!("{}{}{}", "$", tex, "$")),
+                        Item::Space(_) => passage.push(' '),
+                        Item::Break => passage.push('\n'),
+                    }
+                }
+                self.click = Some(if notation { Click::Notation(passage) } else { Click::Search(passage) });
+                ui.close();
+            }
+        });
         let mut y = rect.top();
         for (l, (a, d)) in lines.iter().zip(&metrics) {
             let base = y + lead / 2.0 + a;
             for Placed(j, x) in l {
                 let p = pos2(rect.left() + x, base);
+                if selected.as_ref().is_some_and(|range| range.contains(j)) {
+                    let width = wh(&items[*j]).0;
+                    let selection = Rect::from_min_size(pos2(p.x, y + lead / 2.0), vec2(width, a + d));
+                    ui.painter().rect_filled(selection, 0.0, ui.visuals().selection.bg_fill);
+                }
                 match &items[*j] {
                     Item::Word(g, asc, link) => {
                         let at = pos2(p.x, p.y - asc);
@@ -402,7 +474,7 @@ impl Renderer<'_> {
                         }
                         ui.painter().galley(at, g.clone(), theme::TEXT);
                     }
-                    Item::Math(f) => {
+                    Item::Math(f, _) => {
                         let k = (width / f.size.x).min(1.0);
                         image(ui.painter(), f, Rect::from_min_size(pos2(p.x, p.y - f.ascent * k), f.size * k));
                     }

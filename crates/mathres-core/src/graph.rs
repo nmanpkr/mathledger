@@ -7,7 +7,7 @@
 use crate::index::Index;
 use crate::model::*;
 use petgraph::graph::{DiGraph, NodeIndex};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -18,7 +18,7 @@ pub enum Req {
     Any(Vec<Req>),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Support {
     /// Some prerequisite is missing, unresolved, refuted, or part of a cycle.
@@ -52,7 +52,7 @@ pub struct Info {
     pub alternatives: Vec<Alternative>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Analysis {
     pub revision: u64,
     pub ids: Vec<String>,
@@ -103,6 +103,44 @@ pub fn standing(n: &Node) -> Standing {
 }
 
 impl Analysis {
+    /// Scenario only: supply a result without changing any project record.
+    pub fn assuming_established(&self, id: &str) -> Option<Self> {
+        let index = self.idx(id)?;
+        let mut copy = self.clone();
+        copy.info[index] = Info::default();
+        copy.standing[index] = Standing::Established;
+        copy.support = propagate(&copy.info, &copy.standing, &copy.dependents);
+        Some(copy)
+    }
+
+    /// Readiness of each recorded route, including common prerequisites.
+    pub fn route_support(&self, i: usize) -> Vec<(Option<&str>, Support, Vec<String>)> {
+        fn dependencies(analysis: &Analysis, req: &Req, ids: &mut BTreeSet<String>) {
+            match req {
+                Req::Node(i) => { ids.insert(analysis.id(*i).into()); }
+                Req::Missing(id) => { ids.insert(id.clone()); }
+                Req::All(items) => items.iter().for_each(|item| dependencies(analysis, item, ids)),
+                Req::Any(items) => {
+                    let best = eval(req, &analysis.support);
+                    items.iter().filter(|item| eval(item, &analysis.support) == best)
+                        .for_each(|item| dependencies(analysis, item, ids));
+                }
+            }
+        }
+        let info = &self.info[i];
+        let common = info.mandatory.iter().map(|req| eval(req, &self.support)).min().unwrap_or(Support::Unconditional);
+        let mut shared = BTreeSet::new();
+        info.mandatory.iter().for_each(|req| dependencies(self, req, &mut shared));
+        if info.alternatives.is_empty() {
+            return if info.mandatory.is_empty() { vec![] } else { vec![(None, common, shared.into_iter().collect())] };
+        }
+        info.alternatives.iter().filter(|route| route.live).map(|route| {
+            let mut ids = shared.clone();
+            dependencies(self, &route.req, &mut ids);
+            (Some(route.label.as_str()), common.min(eval(&route.req, &self.support)), ids.into_iter().collect())
+        }).collect()
+    }
+
     pub fn build(ix: &Index) -> Analysis {
         let nodes: Vec<&Node> = ix.nodes().collect();
         let ids: Vec<String> = nodes.iter().map(|n| n.id.clone()).collect();
@@ -268,6 +306,37 @@ impl Analysis {
         })
     }
 
+    /// A chosen top-level strategy, including the target's common requirements.
+    pub fn compare_routes(&self, target: &str, left: usize, right: usize) -> Option<[RouteComparison; 2]> {
+        let owner = self.idx(target)?;
+        let info = &self.info[owner];
+        let chosen = [info.alternatives.get(left)?, info.alternatives.get(right)?];
+        if left == right || chosen.iter().any(|route| !route.live) {
+            return None;
+        }
+        std::thread::scope(|scope| {
+            std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(scope, || {
+                chosen.map(|route| {
+                    let requirements = info.mandatory.iter().chain([&route.req]);
+                    let support = requirements.clone().map(|req| eval(req, &self.support)).min().unwrap_or(Support::Unconditional);
+                    let required = requirements.clone().flat_map(required_nodes).collect::<BTreeSet<_>>();
+                    let mut items = Vec::new();
+                    let mut groups = Vec::new();
+                    let mut seen = BTreeSet::from([owner as u32]);
+                    let mut walker = Walker { an: self, budget: WALK_BUDGET, depth: 0 };
+                    for req in requirements {
+                        walker.walk(owner as u32, req, &mut seen, &mut items, &mut groups);
+                    }
+                    items.sort_by(|a, b| a.id.cmp(&b.id));
+                    RouteComparison {
+                        label: route.label.clone(), support, items, groups, truncated: walker.budget == 0,
+                        required: required.into_iter().map(|id| self.id(id).into()).collect(),
+                    }
+                })
+            }).ok()?.join().ok()
+        })
+    }
+
     fn frontier_inner(&self, t: u32, target: &str) -> Frontier {
         let mut f = Frontier { target: target.into(), target_support: self.support_of(target), ..Default::default() };
         let mut seen = BTreeSet::from([t]);
@@ -384,6 +453,32 @@ pub struct Item {
     /// All of its own prerequisites are resolved, so it can be worked on now.
     pub ready: bool,
     pub standing: Standing,
+}
+
+#[derive(Clone, Debug)]
+pub struct RouteComparison {
+    pub label: String,
+    pub support: Support,
+    pub required: Vec<String>,
+    pub items: Vec<Item>,
+    pub groups: Vec<Group>,
+    pub truncated: bool,
+}
+
+fn required_nodes(req: &Req) -> BTreeSet<u32> {
+    match req {
+        Req::Node(id) => BTreeSet::from([*id]),
+        Req::Missing(_) => BTreeSet::new(),
+        Req::All(items) => items.iter().flat_map(required_nodes).collect(),
+        Req::Any(items) => {
+            let mut branches = items.iter().map(required_nodes);
+            let mut common = branches.next().unwrap_or_default();
+            for branch in branches {
+                common.retain(|id| branch.contains(id));
+            }
+            common
+        }
+    }
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct Route {

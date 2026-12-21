@@ -123,6 +123,130 @@ pub fn search(ix: &Index, an: &Analysis, q: &Query, limit: usize) -> Vec<Hit> {
     hits
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct RelatedHit {
+    pub record: Option<String>,
+    pub path: Option<String>,
+    pub title: String,
+    pub terms: Vec<String>,
+    pub score: u32,
+}
+
+fn normalize(text: &str) -> String {
+    let mut normalized = String::new();
+    for ch in text.chars() {
+        match ch {
+            'α' => normalized.push_str(" alpha "),
+            'β' => normalized.push_str(" beta "),
+            'γ' => normalized.push_str(" gamma "),
+            'δ' => normalized.push_str(" delta "),
+            'ε' | 'ϵ' => normalized.push_str(" epsilon "),
+            'π' => normalized.push_str(" pi "),
+            '∀' => normalized.push_str(" forall "),
+            '∃' => normalized.push_str(" exists "),
+            '∈' => normalized.push_str(" in "),
+            '≤' => normalized.push_str(" le "),
+            '≥' => normalized.push_str(" ge "),
+            '→' => normalized.push_str(" to "),
+            '∑' => normalized.push_str(" sum "),
+            '∫' => normalized.push_str(" int "),
+            '∞' => normalized.push_str(" infty "),
+            ch if ch.is_alphanumeric() => normalized.extend(ch.to_lowercase()),
+            _ => normalized.push(' '),
+        }
+    }
+    normalized
+}
+
+fn useful(term: &str) -> bool {
+    (term.chars().count() >= 3 || ["le", "ge", "pi"].contains(&term))
+        && !["the", "and", "for", "with", "from", "that", "this", "are", "was", "has", "have", "uses", "then", "than",
+            "but", "which", "will", "can", "into", "its", "not", "there", "each", "such", "also", "let", "where", "when",
+            "mathrm", "text", "begin", "end", "left", "right", "label", "frac", "are", "proof"].contains(&term)
+        && !term.bytes().all(|c| c.is_ascii_digit())
+}
+
+/// Ranked lexical overlap for prose or formulas. Matching terms are included as evidence.
+pub fn related(project: &crate::Project, ix: &Index, query: &str, limit: usize) -> Vec<RelatedHit> {
+    related_with_scope(project, ix, query, limit, true)
+}
+
+pub fn related_records(project: &crate::Project, ix: &Index, query: &str, limit: usize) -> Vec<RelatedHit> {
+    related_with_scope(project, ix, query, limit, false)
+}
+
+fn related_with_scope(project: &crate::Project, ix: &Index, query: &str, limit: usize, include_sources: bool) -> Vec<RelatedHit> {
+    use std::collections::{BTreeSet, HashSet};
+    let normalized = normalize(query);
+    let mut words: BTreeSet<String> = normalized.split_whitespace().filter(|term| useful(term)).take(96).map(str::to_owned).collect();
+    let phrase = format!(" {} ", normalized.split_whitespace().collect::<Vec<_>>().join(" "));
+    for item in crate::notation::entries(&project.manifest) {
+        let tex = normalize(&item.tex);
+        let tex = tex.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !tex.is_empty() && phrase.contains(&format!(" {tex} ")) {
+            words.extend(normalize(&item.name).split_whitespace().filter(|term| useful(term)).map(str::to_owned));
+        }
+    }
+    if words.is_empty() {
+        return vec![];
+    }
+    let score = |title: &str, body: &str, proof: &str| {
+        let title_tokens = normalize(title);
+        let body_tokens = normalize(body);
+        let proof_tokens = normalize(proof);
+        let title_tokens: HashSet<_> = title_tokens.split_whitespace().collect();
+        let body_tokens: HashSet<_> = body_tokens.split_whitespace().collect();
+        let proof_tokens: HashSet<_> = proof_tokens.split_whitespace().collect();
+        let mut hits = Vec::new();
+        let mut score = 0;
+        for word in &words {
+            let word = word.as_str();
+            let weight = if title_tokens.contains(word) { 9 } else if body_tokens.contains(word) { 4 } else if proof_tokens.contains(word) { 2 } else { 0 };
+            if weight != 0 {
+                score += weight;
+                hits.push(word.to_owned());
+            }
+        }
+        (score, hits)
+    };
+    let entries: Vec<_> = ix.entries().collect();
+    let mut matches: Vec<_> = entries.par_iter().filter_map(|entry| {
+        let record = entry.record.as_deref()?;
+        if matches!(record.kind(), RecordKind::Edge | RecordKind::Evidence) {
+            return None;
+        }
+        let title = record.title();
+        let proof = record.as_node().and_then(|node| ix.proof_path(node)).and_then(|path| ix.docs.get(&path));
+        let proof = proof.map_or("", |doc| doc.text.as_ref());
+        let (score, terms) = score(&format!("{} {title}", record.id()), entry.haystack(), proof);
+        (score > 0).then(|| RelatedHit { record: Some(record.id().into()), path: None, title, terms, score })
+    }).collect();
+    // Bound file I/O per query and prefer documents, then source files. Indexed proofs are already searched above.
+    let mut budget = 24 * 1024 * 1024;
+    let files: Vec<_> = ix.sources.iter().filter(|(path, _)| {
+        include_sources &&
+        [".md", ".txt", ".tex", ".rst", ".lean", ".py", ".rs", ".cpp", ".cc", ".c", ".hpp", ".h"]
+            .iter().any(|ext| path.ends_with(ext))
+    }).collect();
+    let mut files = files;
+    files.sort_by_key(|(path, _)| (![".md", ".txt", ".rst", ".tex"].iter().any(|ext| path.ends_with(ext)), *path));
+    for (path, info) in files {
+        if info.len > budget || info.len > 2 * 1024 * 1024 {
+            continue;
+        }
+        budget -= info.len;
+        let Ok(file) = crate::fsx::resolve(&project.root, path) else { continue };
+        let Ok(content) = crate::fsx::read_text(&file, info.len) else { continue };
+        let (score, terms) = score(path, &content, "");
+        if score > 0 {
+            matches.push(RelatedHit { record: None, path: Some(path.clone()), title: path.clone(), terms, score });
+        }
+    }
+    matches.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.record.is_none().cmp(&b.record.is_none())).then_with(|| a.title.cmp(&b.title)));
+    matches.truncate(limit);
+    matches
+}
+
 fn matches(ix: &Index, an: &Analysis, e: &Entry, r: &Record, key: &str, v: &str) -> bool {
     let norm = |s: &str| s.replace([' ', '-'], "_");
     let node = r.as_node();

@@ -45,11 +45,42 @@ struct Numbers {
     equations: usize,
     theorems: usize,
     labels: HashMap<String, usize>,
+    preserve_references: bool,
 }
 
 pub fn parse(src: &str) -> Vec<Block> {
+    parse_mode(src, false)
+}
+
+/// Prefer the statement's first display equation over inline symbols in the surrounding prose.
+pub fn primary_formula(src: &str) -> Option<String> {
+    fn find(blocks: &[Block], display: bool) -> Option<&str> {
+        fn inline(items: &[Inline]) -> Option<&str> {
+            items.iter().find_map(|item| match item {
+                Inline::Math(tex) if !tex.trim().is_empty() => Some(tex.as_str()),
+                _ => None,
+            })
+        }
+        blocks.iter().find_map(|block| match block {
+            Block::Math { tex, .. } if display && !tex.trim().is_empty() => Some(tex.as_str()),
+            Block::Para(items) | Block::Heading(_, items) if !display => inline(items),
+            Block::Table(rows) if !display => rows.iter().flatten().find_map(|cell| inline(cell)),
+            Block::Quote(body) | Block::Env { body, .. } => find(body, display),
+            Block::List(_, items) => items.iter().find_map(|body| find(body, display)),
+            _ => None,
+        })
+    }
+    let blocks = parse(src);
+    find(&blocks, true).or_else(|| find(&blocks, false)).map(str::to_owned)
+}
+
+pub fn parse_for_export(src: &str) -> Vec<Block> {
+    parse_mode(src, true)
+}
+
+fn parse_mode(src: &str, preserve_references: bool) -> Vec<Block> {
     let src = normalize(src);
-    let mut n = Numbers::default();
+    let mut n = Numbers { preserve_references, ..Default::default() };
     // Labels first, so references may point forward.
     let mut count = 0;
     let mut rest = src.as_str();
@@ -148,6 +179,9 @@ fn begin(t: &str) -> Option<(String, String, String)> {
 
 /// Remove `\label{..}`; a labelled equation gets a number.
 fn equation(tex: &str, n: &mut Numbers) -> Block {
+    if n.preserve_references {
+        return Block::Math { tex: tex.trim().into(), number: tex.contains("\\label{").then_some(0) };
+    }
     let mut tex = tex.trim().to_string();
     let mut number = None;
     while let Some(i) = tex.find("\\label{") {
@@ -318,7 +352,7 @@ fn markdown(src: &str, n: &mut Numbers, out: &mut Vec<Block>) {
 
 fn text_with_refs(t: &str, style: &Style, n: &Numbers, out: &mut Vec<Inline>) {
     let mut s = t.to_string();
-    for key in ["\\eqref{", "\\ref{"] {
+    for key in ["\\eqref{", "\\ref{"].into_iter().filter(|_| !n.preserve_references) {
         while let Some(i) = s.find(key) {
             let Some(j) = s[i..].find('}') else { break };
             let label = s[i + key.len()..i + j].to_string();

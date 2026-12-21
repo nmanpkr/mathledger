@@ -1,13 +1,24 @@
 //! MathLedger: native desktop interface over `mathres-core`.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod agent_queue;
 mod app;
+mod browser;
+mod checkpoint_view;
 mod editor;
 mod graph_view;
 mod markdown;
+mod manuscript;
+mod manuscript_view;
+mod math_input;
 mod mathview;
+mod reading;
+mod replay_view;
+mod run_view;
 mod session;
+mod share_view;
 mod theme;
+mod unlock_view;
 #[cfg(test)]
 mod ui_tests;
 mod views;
