@@ -97,7 +97,7 @@ cargo test --workspace --locked -- --include-ignored --skip large_project
 ## Contributors
 
 - [nmanpkr](https://github.com/nmanpkr)
-- Anthropic Claude and OpenAI Codex contributed to development through AI-assisted coding and documentation.
+- [Claude](https://github.com/claude) by Anthropic and [Codex](https://github.com/codex) by OpenAI contributed through AI-assisted coding and documentation.
 
 ## License
 
