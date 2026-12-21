@@ -1,0 +1,7 @@
+{
+  "id": "e-conj-finite-stopping-implies-conj-collatz",
+  "from": "conj-finite-stopping",
+  "kind": "implies",
+  "to": "conj-collatz",
+  "note": "Through lem-descent. Together with the reverse implication this is an allowed relationship cycle."
+}

@@ -1,0 +1,6 @@
+{
+  "id": "e-cex-density-provides-counterexample-strat-density-upgrade",
+  "from": "cex-density",
+  "kind": "provides_counterexample",
+  "to": "strat-density-upgrade"
+}

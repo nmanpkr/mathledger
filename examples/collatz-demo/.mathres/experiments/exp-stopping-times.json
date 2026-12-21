@@ -1,0 +1,29 @@
+{
+  "id": "exp-stopping-times",
+  "title": "Stopping times up to 20000",
+  "objective": "Look for large stopping times",
+  "rigor": "heuristic",
+  "language": "Python",
+  "sources": [
+    "experiments/stopping_times.py"
+  ],
+  "parameters": {
+    "N": 20000,
+    "cap": 10000
+  },
+  "precision": "exact integers",
+  "outputs": [
+    "experiments/records.csv"
+  ],
+  "environment": {
+    "python": "3.11.9"
+  },
+  "results": "3 <= n <= 20000: all stopping times finite, maximum 105",
+  "limitations": "A finite range. Says nothing about larger $n$ and is not evidence of a proof.",
+  "reproduce": "From the project root: `python experiments/stopping_times.py 20000`",
+  "records": [
+    "num-stopping-times"
+  ],
+  "area": "computation",
+  "created": "2026-01-05T09:00:00Z"
+}

@@ -1,0 +1,26 @@
+{
+  "id": "task-formalize-parity",
+  "title": "Formalize the parity bijection",
+  "status": "backlog",
+  "priority": "normal",
+  "objective": "State and prove thm-parity-bijection in Lean",
+  "records": [
+    "thm-parity-bijection"
+  ],
+  "depends_on": [
+    "task-formalize-affine"
+  ],
+  "area": "arithmetic/parity",
+  "milestone": "Formal core",
+  "acceptance": [
+    {
+      "text": "Statement reviewed against the informal version",
+      "done": false
+    },
+    {
+      "text": "No sorry, standard axioms only",
+      "done": false
+    }
+  ],
+  "created": "2026-01-05T09:00:00Z"
+}

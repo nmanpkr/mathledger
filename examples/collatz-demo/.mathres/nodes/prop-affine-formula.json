@@ -1,0 +1,19 @@
+{
+  "id": "prop-affine-formula",
+  "type": "proposition",
+  "title": "Affine formula for iterates",
+  "statement": "Let $o$ be the number of odd terms among $n, T(n), \\dots, T^{k-1}(n)$. There is an integer $c \\ge 0$, depending only on $v_k(n)$, with $$2^k\\, T^k(n) = 3^{o} n + c.$$",
+  "hypotheses": [
+    "$n, k \\in \\mathbb{N}$"
+  ],
+  "math_status": "proved",
+  "review_status": "reviewed",
+  "depends_on": [
+    "lem-even-step",
+    "lem-odd-step",
+    "def-parity-vector"
+  ],
+  "area": "arithmetic/parity",
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}

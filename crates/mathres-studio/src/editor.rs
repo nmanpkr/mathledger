@@ -1,0 +1,1267 @@
+//! Record forms, the split-pane document editor, the source viewer and the inspector.
+
+use crate::app::{Act, Cx, Res, Tab};
+use crate::graph_view::support_badge;
+use crate::mathview::check_tex;
+use crate::session::Edit;
+use crate::theme;
+use eframe::egui::{self, text::LayoutJob, vec2, Align, Button, Color32, ComboBox, FontId, Key, Layout, Modifiers, RichText, ScrollArea, TextEdit, TextFormat, Ui};
+use mathres_core::validate::split_source;
+use mathres_core::*;
+use serde_json::Value;
+
+// --- Small form widgets ---------------------------------------------------------------------------
+
+pub fn enum_combo<T: Copy + PartialEq>(ui: &mut Ui, id: &str, v: &mut T, all: &[T], label: fn(T) -> &'static str) {
+    ComboBox::from_id_salt(id).selected_text(label(*v)).width(170.0).show_ui(ui, |ui| {
+        for &x in all {
+            ui.selectable_value(v, x, label(x));
+        }
+    });
+}
+
+pub fn string_list(ui: &mut Ui, id: &str, v: &mut Vec<String>, hint: &str) {
+    let mut del = None;
+    for (i, s) in v.iter_mut().enumerate() {
+        ui.push_id((id, i), |ui| {
+            ui.horizontal(|ui| {
+                ui.add(TextEdit::multiline(s).desired_rows(1).hint_text(hint).desired_width(ui.available_width() - 34.0));
+                if ui.small_button("✖").clicked() {
+                    del = Some(i);
+                }
+            });
+        });
+    }
+    if let Some(i) = del {
+        v.remove(i);
+    }
+    if ui.small_button("+ Add").clicked() {
+        v.push(String::new());
+    }
+}
+
+fn line(ui: &mut Ui, label: &str, v: &mut String) {
+    ui.label(RichText::new(label).color(theme::DIM).size(12.0));
+    ui.add(TextEdit::singleline(v).desired_width(f32::INFINITY));
+}
+fn area(ui: &mut Ui, label: &str, v: &mut String, rows: usize) {
+    ui.label(RichText::new(label).color(theme::DIM).size(12.0));
+    code_edit(ui, v, rows, ui.available_width());
+}
+
+/// Record references: chips with a picker that searches existing ids.
+fn id_list(cx: &mut Cx, ui: &mut Ui, label: &str, v: &mut Vec<String>) {
+    ui.label(RichText::new(label).color(theme::DIM).size(12.0));
+    let key = ui.make_persistent_id(("idlist", label));
+    let mut del = None;
+    ui.horizontal_wrapped(|ui| {
+        for (i, id) in v.iter().enumerate() {
+            cx.link(ui, id);
+            if ui.push_id((label, i), |ui| ui.small_button("✖")).inner.clicked() {
+                del = Some(i);
+            }
+        }
+    });
+    if let Some(i) = del {
+        v.remove(i);
+    }
+    let mut text: String = ui.data(|d| d.get_temp(key)).unwrap_or_default();
+    let r = ui.add(TextEdit::singleline(&mut text).id(key.with("edit")).hint_text("add by id or title…").desired_width(230.0));
+    let mut pick = None;
+    if !text.trim().is_empty() {
+        let hits = search::search(&cx.s.ix, cx.s.an(), &search::Query::parse(&text), 6);
+        ui.horizontal_wrapped(|ui| {
+            for h in hits.iter().filter(|h| !v.contains(&h.id)) {
+                if ui.small_button(format!("+ {}", h.id)).on_hover_text(&h.title).clicked() {
+                    pick = Some(h.id.clone());
+                }
+            }
+        });
+        if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && ids::check(text.trim()).is_ok() {
+            pick = Some(text.trim().to_string());
+        }
+    }
+    if let Some(p) = pick {
+        if !v.contains(&p) {
+            v.push(p);
+        }
+        text.clear();
+    }
+    ui.data_mut(|d| d.insert_temp(key, text));
+}
+
+fn comma(ui: &mut Ui, label: &str, v: &mut Vec<String>) {
+    let mut s = v.join(", ");
+    ui.label(RichText::new(label).color(theme::DIM).size(12.0));
+    if ui.add(TextEdit::singleline(&mut s).hint_text("comma separated").desired_width(f32::INFINITY)).changed() {
+        // Keep a trailing separator while typing.
+        *v = s.split(',').map(|t| t.trim_start().to_string()).collect();
+        if v.iter().all(|t| t.is_empty()) {
+            v.clear();
+        }
+    }
+}
+
+// --- Syntax highlighting ----------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Lang {
+    Markdown,
+    Lean,
+    Other,
+}
+
+const LEAN_KW: &[&str] = &[
+    "theorem", "lemma", "def", "abbrev", "axiom", "structure", "inductive", "class", "instance", "namespace", "end", "section", "import", "open",
+    "variable", "example", "by", "where", "fun", "let", "have", "show", "from", "match", "with", "if", "then", "else", "do", "return", "noncomputable",
+    "private", "protected", "unfold", "simp", "exact", "intro", "apply", "rw", "induction", "cases", "omega", "decide", "rfl",
+];
+const CODE_KW: &[&str] = &[
+    "def", "return", "import", "from", "for", "in", "if", "else", "elif", "while", "class", "with", "as", "assert", "fn", "let", "mut", "pub", "use", "struct",
+    "enum", "impl", "match", "const", "int", "double", "void", "include", "None", "True", "False", "true", "false", "null",
+];
+
+pub fn highlight(text: &str, lang: Lang, size: f32) -> LayoutJob {
+    let mono = FontId::monospace(size);
+    let mut job = LayoutJob::default();
+    let (kw, com, strc, math) = (Color32::from_rgb(0xc5, 0x8a, 0xd8), Color32::from_rgb(0x75, 0x86, 0x74), Color32::from_rgb(0xc9, 0x9d, 0x78), Color32::from_rgb(0x86, 0xc5, 0xd8));
+    let mut put = |s: &str, c: Color32| job.append(s, 0.0, TextFormat::simple(mono.clone(), c));
+    if lang == Lang::Markdown {
+        let (mut fence, mut display) = (false, false);
+        for l in text.split_inclusive('\n') {
+            let t = l.trim_start();
+            if t.starts_with("```") {
+                fence = !fence;
+                put(l, com);
+            } else if fence {
+                put(l, strc);
+            } else if t.starts_with('#') && !display {
+                put(l, theme::ACCENT);
+            } else if t.starts_with("\\begin{") || t.starts_with("\\end{") {
+                put(l, kw);
+            } else {
+                let mut inline = false;
+                let mut rest = l;
+                while let Some(i) = rest.find(['$', '[']) {
+                    let on = inline || display;
+                    if let Some(r) = rest[i..].strip_prefix("$$") {
+                        put(&rest[..i], if on { math } else { theme::TEXT });
+                        put("$$", math);
+                        display = !display;
+                        rest = r;
+                    } else if rest[i..].starts_with('$') {
+                        put(&rest[..i], if on { math } else { theme::TEXT });
+                        put("$", math);
+                        inline = !inline;
+                        rest = &rest[i + 1..];
+                    } else if let Some(j) = rest[i..].find("]]").filter(|_| rest[i..].starts_with("[[") && !on) {
+                        put(&rest[..i], theme::TEXT);
+                        put(&rest[i..i + j + 2], theme::ACCENT);
+                        rest = &rest[i + j + 2..];
+                    } else {
+                        put(&rest[..i + 1], if on { math } else { theme::TEXT });
+                        rest = &rest[i + 1..];
+                    }
+                }
+                put(rest, if inline || display { math } else { theme::TEXT });
+            }
+        }
+        return job;
+    }
+    let words = if lang == Lang::Lean { LEAN_KW } else { CODE_KW };
+    let mut block = false;
+    for l in text.split_inclusive('\n') {
+        if lang == Lang::Lean && (block || l.trim_start().starts_with("/-")) {
+            block = !l.contains("-/");
+            put(l, com);
+            continue;
+        }
+        let cut = match lang {
+            Lang::Lean => l.find("--"),
+            _ => [l.find('#').filter(|_| !l.trim_start().starts_with("#include")), l.find("//").filter(|_| !l.contains("://"))].into_iter().flatten().min(),
+        };
+        let (code, comment) = l.split_at(cut.unwrap_or(l.len()));
+        let mut word = String::new();
+        let mut quoted = false;
+        let flush = |w: &mut String, q: bool, put: &mut dyn FnMut(&str, Color32)| {
+            if !w.is_empty() {
+                let c = if q { strc } else if words.contains(&w.as_str()) { kw } else { theme::TEXT };
+                put(w, c);
+                w.clear();
+            }
+        };
+        for ch in code.chars() {
+            if ch == '"' {
+                if !quoted {
+                    flush(&mut word, false, &mut put);
+                }
+                word.push(ch);
+                if quoted {
+                    flush(&mut word, true, &mut put);
+                }
+                quoted = !quoted;
+            } else if quoted || ch.is_alphanumeric() || ch == '_' {
+                word.push(ch);
+            } else {
+                flush(&mut word, false, &mut put);
+                put(ch.encode_utf8(&mut [0; 4]), theme::TEXT);
+            }
+        }
+        flush(&mut word, quoted, &mut put);
+        put(comment, com);
+    }
+    job
+}
+
+/// Multiline editor with Markdown/LaTeX highlighting.
+fn code_edit(ui: &mut Ui, v: &mut String, rows: usize, width: f32) -> egui::text_edit::TextEditOutput {
+    let mut lay = |ui: &Ui, b: &dyn egui::TextBuffer, w: f32| {
+        // Highlighting a long proof on every frame would be wasteful, so cache by content.
+        type Cache = egui::cache::FrameCache<LayoutJob, Hl>;
+        let mut j = ui.memory_mut(|m| m.caches.cache::<Cache>().get(b.as_str()).clone());
+        j.wrap.max_width = w;
+        ui.fonts_mut(|f| f.layout_job(j))
+    };
+    TextEdit::multiline(v).desired_rows(rows).desired_width(width).layouter(&mut lay).lock_focus(false).show(ui)
+}
+#[derive(Default)]
+struct Hl;
+impl egui::cache::ComputerMut<&str, LayoutJob> for Hl {
+    fn compute(&mut self, s: &str) -> LayoutJob {
+        highlight(s, Lang::Markdown, 13.0)
+    }
+}
+
+// --- Edit buffer chrome -------------------------------------------------------------------------------
+
+enum Cmd {
+    Save,
+    Mine,
+    Theirs,
+    Merge,
+}
+
+fn chrome<T: Clone + PartialEq>(ui: &mut Ui, e: &mut Edit<T>) -> Option<Cmd> {
+    let mut cmd = None;
+    if ui.add_enabled(e.dirty() && e.conflict.is_none(), Button::new("Save")).clicked() {
+        cmd = Some(Cmd::Save);
+    }
+    if ui.add_enabled(e.can_undo(), Button::new("↶")).on_hover_text("Undo").clicked() {
+        e.undo();
+    }
+    if ui.add_enabled(e.can_redo(), Button::new("↷")).on_hover_text("Redo").clicked() {
+        e.redo();
+    }
+    let state = if e.rel.is_none() { "not saved yet" } else if e.dirty() { "modified" } else { "saved" };
+    ui.weak(state);
+    cmd
+}
+
+/// Conflict and error banner below the toolbar.
+fn banner<T: Clone + PartialEq>(ui: &mut Ui, e: &Edit<T>, mergeable: bool) -> Option<Cmd> {
+    let mut cmd = None;
+    if e.conflict.is_some() {
+        let c = theme::color(Tone::Red);
+        egui::Frame::new().stroke(egui::Stroke::new(1.0, c)).inner_margin(6).corner_radius(3).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(c, "⚠ This file was changed by another program while you were editing. Nothing has been overwritten.");
+                if mergeable && ui.button("Merge both").clicked() {
+                    cmd = Some(Cmd::Merge);
+                }
+                if ui.button("Use the version on disk").clicked() {
+                    cmd = Some(Cmd::Theirs);
+                }
+                if ui.button("Keep my version").on_hover_text("Your next save replaces the version on disk (a backup is kept)").clicked() {
+                    cmd = Some(Cmd::Mine);
+                }
+            });
+        });
+    }
+    if let Some(x) = &e.error {
+        ui.colored_label(theme::color(Tone::Red), x);
+    }
+    cmd
+}
+
+fn split(ui: &mut Ui, id: &str, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui)) {
+    let w = ui.available_width();
+    if w < 620.0 {
+        // Too narrow for two panes.
+        let key = ui.make_persistent_id((id, "preview"));
+        let mut prev: bool = ui.data(|d| d.get_temp(key)).unwrap_or(false);
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut prev, false, "Edit");
+            ui.selectable_value(&mut prev, true, "Preview");
+        });
+        ui.data_mut(|d| d.insert_temp(key, prev));
+        ScrollArea::vertical().id_salt((id, prev)).auto_shrink(false).show(ui, |ui| if prev { right(ui) } else { left(ui) });
+        return;
+    }
+    egui::Panel::right(egui::Id::unique((id, "split"))).default_size(w * 0.5).size_range(220.0..=w - 260.0).frame(egui::Frame::new().inner_margin(egui::Margin { left: 12, ..Default::default() })).show(ui, |ui| {
+        ScrollArea::vertical().id_salt((id, "r")).auto_shrink(false).show(ui, right);
+    });
+    egui::CentralPanel::default().frame(egui::Frame::new().inner_margin(egui::Margin { right: 10, ..Default::default() })).show(ui, |ui| {
+        ScrollArea::vertical().id_salt((id, "l")).auto_shrink(false).show(ui, left);
+    });
+}
+
+// --- Record editor ----------------------------------------------------------------------------------
+
+pub fn record(cx: &mut Cx, ui: &mut Ui, id: &str) {
+    if !cx.s.records.contains_key(id) && !cx.s.edit_record(id) {
+        ui.weak(if cx.s.loading { "Loading…" } else { "This record does not exist or has no valid version. Its file may have been removed." });
+        return;
+    }
+    // Taken out so the form can borrow the session for lookups.
+    let Some(mut e) = cx.s.records.remove(id) else { return };
+    let mut cmd = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(id).monospace().strong());
+        if matches!(e.draft, Record::Evidence(_)) {
+            ui.weak("Verification evidence cannot be edited.");
+        } else {
+            cmd = chrome(ui, &mut e);
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui.button("Delete…").clicked() {
+                cx.acts.push(Act::AskDelete(vec![id.into()]));
+            }
+            if let Record::Node(n) = &e.draft {
+                if ui.button("Graph").clicked() {
+                    cx.acts.push(Act::ShowInGraph(id.into()));
+                }
+                let rel = cx.s.ix.proof_path(n).unwrap_or_else(|| Project::proof_rel(id));
+                let has = cx.s.ix.docs.contains_key(&rel);
+                if ui.button(if has { "Open proof" } else { "Write proof" }).clicked() {
+                    cx.acts.push(Act::Open(Tab::Doc(rel)));
+                }
+            }
+        });
+    });
+    cmd = banner(ui, &e, true).or(cmd);
+    ui.separator();
+    let mut draft = e.draft.clone();
+    let shown = e.draft.clone();
+    let cell = std::cell::RefCell::new(&mut *cx);
+    split(
+        ui,
+        id,
+        |ui| {
+            let cx = &mut **cell.borrow_mut();
+            match &mut draft {
+                Record::Node(n) => node_form(cx, ui, n),
+                Record::Edge(x) => edge_form(cx, ui, x),
+                Record::Task(t) => task_form(cx, ui, t),
+                Record::Experiment(x) => experiment_form(cx, ui, x),
+                Record::Reference(r) => reference_form(ui, r),
+                Record::Journal(j) => journal_form(cx, ui, j),
+                Record::Evidence(_) => {}
+            }
+            extra_fields(ui, &shown);
+        },
+        |ui| preview(&mut cell.borrow_mut(), ui, &shown),
+    );
+    e.draft = draft;
+    e.track();
+    cx.s.records.insert(id.into(), e);
+    match cmd {
+        Some(Cmd::Save) => {
+            cx.s.save_record(id);
+        }
+        Some(Cmd::Merge) => cx.s.merge(id),
+        Some(c) => {
+            if let Some(e) = cx.s.records.get_mut(id) {
+                if matches!(c, Cmd::Mine) { e.keep_mine() } else { e.take_theirs() }
+            }
+        }
+        None => {}
+    }
+}
+
+fn extra_fields(ui: &mut Ui, r: &Record) {
+    if !r.extra().is_empty() {
+        theme::section(ui, "Other fields in the file (kept unchanged)");
+        for (k, v) in r.extra() {
+            ui.monospace(format!("{k}: {v}"));
+        }
+    }
+}
+
+fn node_form(cx: &mut Cx, ui: &mut Ui, n: &mut Node) {
+    line(ui, "Title", &mut n.title);
+    egui::Grid::new("st").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+        ui.label("Type");
+        enum_combo(ui, "ty", &mut n.kind, NodeType::ALL, NodeType::label);
+        ui.end_row();
+        ui.label("Mathematical status");
+        enum_combo(ui, "ms", &mut n.math_status, MathStatus::ALL, MathStatus::label);
+        ui.end_row();
+        ui.label("Review");
+        enum_combo(ui, "rs", &mut n.review_status, ReviewStatus::ALL, ReviewStatus::label);
+        ui.end_row();
+        ui.label("Workflow");
+        enum_combo(ui, "ws", &mut n.workflow_status, WorkflowStatus::ALL, WorkflowStatus::label);
+        ui.end_row();
+    });
+    ui.horizontal(|ui| {
+        ui.label("Formal status:");
+        let f = cx.s.ix.formal(n);
+        theme::badge(ui, f.status.tone(), theme::formal_icon(f.status), f.status.label()).on_hover_text(f.why);
+        ui.weak("derived from evidence, not editable");
+    });
+    if n.kind.computational() {
+        ui.horizontal(|ui| {
+            ui.label("Rigor");
+            let mut r = n.rigor.unwrap_or_default();
+            enum_combo(ui, "rigor", &mut r, Rigor::ALL, Rigor::label);
+            if r != n.rigor.unwrap_or_default() {
+                n.rigor = Some(r);
+            }
+        });
+    }
+    area(ui, "Statement (Markdown with LaTeX)", &mut n.statement, 5);
+    ui.label(RichText::new("Hypotheses").color(theme::DIM).size(12.0));
+    string_list(ui, "hyp", &mut n.hypotheses, "hypothesis");
+    ui.label(RichText::new("Conclusions").color(theme::DIM).size(12.0));
+    string_list(ui, "con", &mut n.conclusions, "conclusion");
+    id_list(cx, ui, "Depends on (all are required)", &mut n.depends_on);
+
+    egui::CollapsingHeader::new(format!("Alternative proof strategies ({})", n.strategies.len())).default_open(!n.strategies.is_empty()).show(ui, |ui| {
+        ui.weak("One complete strategy is enough. Entries inside a strategy are all required.");
+        let mut del = None;
+        for (i, s) in n.strategies.iter_mut().enumerate() {
+            ui.push_id(i, |ui| {
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add(TextEdit::singleline(&mut s.title).hint_text("strategy title").desired_width(130.0));
+                        enum_combo(ui, "ss", &mut s.status, StrategyStatus::ALL, StrategyStatus::label);
+                        if ui.small_button("✖").clicked() {
+                            del = Some(i);
+                        }
+                    });
+                    requirements(cx, ui, &mut s.requires);
+                    ui.add(TextEdit::singleline(&mut s.note).hint_text("note").desired_width(f32::INFINITY));
+                });
+            });
+        }
+        if let Some(i) = del {
+            n.strategies.remove(i);
+        }
+        if ui.button("+ Strategy").clicked() {
+            n.strategies.push(Strategy { id: format!("s{}", n.strategies.len() + 1), ..Default::default() });
+        }
+    });
+
+    let failed = n.math_status == MathStatus::FailedApproach || n.failure.is_some() || n.kind == NodeType::Obstruction;
+    egui::CollapsingHeader::new("Failure analysis").default_open(failed).show(ui, |ui| {
+        let Some(f) = &mut n.failure else {
+            if ui.button("Document a failure or obstruction").clicked() {
+                n.failure = Some(Failure::default());
+            }
+            return;
+        };
+        line(ui, "Target (record id); its status is not affected", &mut f.target);
+        ui.horizontal(|ui| {
+            ui.label("This is an");
+            enum_combo(ui, "fk", &mut f.kind, FailureKind::ALL, FailureKind::label);
+        });
+        ui.label("Assumptions used");
+        string_list(ui, "fa", &mut f.assumptions, "assumption");
+        area(ui, "Point of failure", &mut f.point_of_failure, 2);
+        area(ui, "Invalid inference or obstruction", &mut f.invalid_inference, 2);
+        line(ui, "Counterexample (record id)", &mut f.counterexample);
+        area(ui, "Might still work if", &mut f.might_work_if, 2);
+        id_list(cx, ui, "Alternative approaches", &mut f.alternatives);
+    });
+
+    egui::CollapsingHeader::new(format!("Lean declarations ({})", n.lean.len())).default_open(!n.lean.is_empty()).show(ui, |ui| {
+        let mut del = None;
+        for (i, l) in n.lean.iter_mut().enumerate() {
+            ui.push_id(i, |ui| {
+                let mut d = l.to_full();
+                let before = d.clone();
+                ui.horizontal(|ui| {
+                    ui.add(TextEdit::singleline(&mut d.decl).hint_text("Full.declaration.name").desired_width(170.0));
+                    ui.add(TextEdit::singleline(&mut d.file).hint_text("file (optional)").desired_width(110.0));
+                    if ui.small_button("✖").clicked() {
+                        del = Some(i);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.weak("Same as the statement above?");
+                    enum_combo(ui, "co", &mut d.correspondence, Correspondence::ALL, Correspondence::label);
+                });
+                if d != before {
+                    *l = LeanLink::Full(d);
+                }
+            });
+        }
+        if let Some(i) = del {
+            n.lean.remove(i);
+        }
+        if ui.button("+ Declaration").clicked() {
+            n.lean.push(LeanLink::Full(LeanDecl::default()));
+        }
+    });
+
+    egui::CollapsingHeader::new("Organisation and provenance").show(ui, |ui| {
+        line(ui, "Research area (use / for sub-areas)", &mut n.area);
+        comma(ui, "Tags", &mut n.tags);
+        id_list(cx, ui, "References", &mut n.references);
+        id_list(cx, ui, "Tasks", &mut n.tasks);
+        ui.label("Source files (path or path:line)");
+        string_list(ui, "src", &mut n.sources, "path:line");
+        line(ui, "Proof file elsewhere in the project", &mut n.proof_file);
+        area(ui, "Short inline proof", &mut n.proof, 3);
+        line(ui, "Author", &mut n.author);
+        line(ui, "Provenance", &mut n.provenance);
+        line(ui, "Confidence", &mut n.confidence);
+        area(ui, "Review notes", &mut n.review_notes, 2);
+    });
+}
+
+/// Flat requirements plus nested any/all groups, edited as JSON when nested.
+fn requirements(cx: &mut Cx, ui: &mut Ui, v: &mut Vec<Requirement>) {
+    let nested = v.iter().any(|r| !matches!(r, Requirement::Id(_)));
+    if !nested {
+        let mut ids: Vec<String> = v.iter().filter_map(|r| if let Requirement::Id(s) = r { Some(s.clone()) } else { None }).collect();
+        let before = ids.clone();
+        id_list(cx, ui, "Requires", &mut ids);
+        if ids != before {
+            *v = ids.into_iter().map(Requirement::Id).collect();
+        }
+        if ui.small_button("+ Any-of group").on_hover_text("Adds a nested group; nested groups are edited as JSON").clicked() {
+            v.push(Requirement::Any { any: vec![] });
+        }
+        return;
+    }
+    let key = ui.make_persistent_id("reqjson");
+    let current = serde_json::to_string(v).unwrap_or_default();
+    let (mut text, base): (String, String) = ui.data(|d| d.get_temp(key)).unwrap_or_else(|| (current.clone(), current.clone()));
+    if base != current {
+        text = current.clone();
+    }
+    ui.weak("Nested groups: {\"any\": [...]} or {\"all\": [...]}");
+    ui.add(TextEdit::multiline(&mut text).code_editor().desired_rows(2).desired_width(f32::INFINITY));
+    let mut base = current;
+    match serde_json::from_str::<Vec<Requirement>>(&text) {
+        Ok(x) => {
+            *v = x;
+            base = serde_json::to_string(v).unwrap_or_default();
+        }
+        Err(e) => {
+            ui.colored_label(theme::color(Tone::Red), format!("not applied: {e}"));
+        }
+    }
+    ui.data_mut(|d| d.insert_temp(key, (text, base)));
+}
+
+fn edge_form(cx: &mut Cx, ui: &mut Ui, e: &mut Edge) {
+    line(ui, "From", &mut e.from);
+    enum_combo(ui, "ek", &mut e.kind, EdgeKind::ALL, EdgeKind::label);
+    line(ui, "To", &mut e.to);
+    for i in [&e.from, &e.to] {
+        cx.link(ui, i);
+    }
+    ui.weak(if e.kind.is_logical() { "Proof dependency: part of cycle and obligation analysis." } else { "Research relationship: no logical consequence." });
+    area(ui, "Note", &mut e.note, 3);
+    line(ui, "Author", &mut e.author);
+}
+
+fn task_form(cx: &mut Cx, ui: &mut Ui, t: &mut Task) {
+    line(ui, "Title", &mut t.title);
+    ui.horizontal(|ui| {
+        enum_combo(ui, "ts", &mut t.status, TaskStatus::ALL, TaskStatus::label);
+        enum_combo(ui, "tp", &mut t.priority, Priority::ALL, Priority::label);
+    });
+    line(ui, "Assigned to (person or external agent)", &mut t.assignee);
+    area(ui, "Objective", &mut t.objective, 2);
+    area(ui, "Description", &mut t.description, 4);
+    id_list(cx, ui, "Related records", &mut t.records);
+    id_list(cx, ui, "Resulting records", &mut t.results);
+    id_list(cx, ui, "Waits for tasks", &mut t.depends_on);
+    line(ui, "Parent task", &mut t.parent);
+    theme::section(ui, "Acceptance criteria");
+    let mut del = None;
+    for (i, c) in t.acceptance.iter_mut().enumerate() {
+        ui.push_id(i, |ui| {
+            ui.horizontal(|ui| {
+                let (mut text, mut done) = (c.text().to_string(), c.done());
+                let a = ui.checkbox(&mut done, "").changed();
+                let b = ui.add(TextEdit::singleline(&mut text).desired_width(ui.available_width() - 34.0)).changed();
+                if a || b {
+                    *c = Criterion::Item { text, done };
+                }
+                if ui.small_button("✖").clicked() {
+                    del = Some(i);
+                }
+            });
+        });
+    }
+    if let Some(i) = del {
+        t.acceptance.remove(i);
+    }
+    if ui.small_button("+ Criterion").clicked() {
+        t.acceptance.push(Criterion::Item { text: String::new(), done: false });
+    }
+    theme::section(ui, "Progress notes");
+    for p in &t.progress {
+        ui.horizontal_wrapped(|ui| {
+            if let Progress::Entry { at, by, .. } = p {
+                ui.weak(format!("{at} {by}"));
+            }
+            ui.label(p.note());
+        });
+    }
+    let key = ui.make_persistent_id("newnote");
+    let mut s: String = ui.data(|d| d.get_temp(key)).unwrap_or_default();
+    ui.horizontal(|ui| {
+        ui.add(TextEdit::singleline(&mut s).hint_text("add a note").desired_width(ui.available_width() - 60.0));
+        if ui.button("Add").clicked() && !s.trim().is_empty() {
+            t.progress.push(Progress::Entry { at: fsx::now(), by: String::new(), note: std::mem::take(&mut s) });
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(key, s));
+    egui::CollapsingHeader::new("Grouping").show(ui, |ui| {
+        line(ui, "Research area", &mut t.area);
+        line(ui, "Milestone", &mut t.milestone);
+        line(ui, "Packet", &mut t.packet);
+        line(ui, "Strategy", &mut t.strategy);
+        comma(ui, "Tags", &mut t.tags);
+        ui.label("Deliverables");
+        string_list(ui, "del", &mut t.deliverables, "deliverable");
+    });
+}
+
+fn json_map(ui: &mut Ui, label: &str, m: &mut serde_json::Map<String, Value>) {
+    ui.label(RichText::new(label).color(theme::DIM).size(12.0));
+    let mut del = None;
+    for (k, v) in m.iter_mut() {
+        ui.horizontal(|ui| {
+            ui.add_sized([110.0, 18.0], egui::Label::new(RichText::new(k).monospace()).truncate());
+            let mut s = v.as_str().map(String::from).unwrap_or_else(|| v.to_string());
+            if ui.add(TextEdit::singleline(&mut s).desired_width(200.0)).changed() {
+                *v = match serde_json::from_str::<Value>(&s) {
+                    Ok(x) if !v.is_string() || x.is_number() => x,
+                    _ => Value::String(s),
+                };
+            }
+            if ui.small_button("✖").clicked() {
+                del = Some(k.clone());
+            }
+        });
+    }
+    if let Some(k) = del {
+        m.shift_remove(&k);
+    }
+    let key = ui.make_persistent_id(("newkey", label));
+    let mut s: String = ui.data(|d| d.get_temp(key)).unwrap_or_default();
+    ui.horizontal(|ui| {
+        ui.add(TextEdit::singleline(&mut s).hint_text("name").desired_width(110.0));
+        if ui.small_button("+ Add").clicked() && !s.trim().is_empty() {
+            m.entry(std::mem::take(&mut s)).or_insert(Value::String(String::new()));
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(key, s));
+}
+
+fn experiment_form(cx: &mut Cx, ui: &mut Ui, x: &mut Experiment) {
+    line(ui, "Title", &mut x.title);
+    area(ui, "Objective", &mut x.objective, 2);
+    ui.horizontal(|ui| {
+        ui.label("What it establishes");
+        enum_combo(ui, "xr", &mut x.rigor, Rigor::ALL, Rigor::label);
+    });
+    line(ui, "Language", &mut x.language);
+    ui.label("Source files");
+    string_list(ui, "xs", &mut x.sources, "path");
+    ui.label("Output files");
+    string_list(ui, "xo", &mut x.outputs, "path");
+    json_map(ui, "Parameters", &mut x.parameters);
+    line(ui, "Numerical precision", &mut x.precision);
+    let mut seeds: Vec<String> = x.seeds.iter().map(|s| s.as_str().map(String::from).unwrap_or_else(|| s.to_string())).collect();
+    let before = seeds.clone();
+    comma(ui, "Random seeds", &mut seeds);
+    if seeds != before {
+        x.seeds = seeds.into_iter().map(|s| serde_json::from_str::<Value>(&s).ok().filter(|v| v.is_number()).unwrap_or(Value::String(s))).collect();
+    }
+    json_map(ui, "Environment", &mut x.environment);
+    area(ui, "Results", &mut x.results, 4);
+    area(ui, "Limitations", &mut x.limitations, 2);
+    area(ui, "How to reproduce (never run automatically)", &mut x.reproduce, 2);
+    id_list(cx, ui, "Related records", &mut x.records);
+    line(ui, "Research area", &mut x.area);
+    comma(ui, "Tags", &mut x.tags);
+    line(ui, "Author", &mut x.author);
+}
+
+fn reference_form(ui: &mut Ui, r: &mut Reference) {
+    line(ui, "Title", &mut r.title);
+    ui.label("Authors");
+    string_list(ui, "au", &mut r.authors, "author");
+    let mut y = r.year.map(|y| y.to_string()).unwrap_or_default();
+    line(ui, "Year", &mut y);
+    if y.trim().is_empty() || y.trim().parse::<i32>().is_ok() {
+        r.year = y.trim().parse().ok();
+    }
+    line(ui, "Venue", &mut r.venue);
+    line(ui, "DOI", &mut r.doi);
+    line(ui, "arXiv", &mut r.arxiv);
+    line(ui, "URL", &mut r.url);
+    line(ui, "Local file", &mut r.file);
+    area(ui, "Notes", &mut r.notes, 4);
+    area(ui, "BibTeX", &mut r.bibtex, 4);
+    comma(ui, "Tags", &mut r.tags);
+}
+
+fn journal_form(cx: &mut Cx, ui: &mut Ui, j: &mut JournalEntry) {
+    line(ui, "Title", &mut j.title);
+    ui.horizontal(|ui| {
+        enum_combo(ui, "jk", &mut j.kind, JournalKind::ALL, JournalKind::label);
+        ui.weak(&j.at);
+    });
+    area(ui, "Entry", &mut j.body, 10);
+    id_list(cx, ui, "Records", &mut j.records);
+    line(ui, "Author", &mut j.author);
+    comma(ui, "Tags", &mut j.tags);
+}
+
+/// Rendered view of a record, used next to the form and in the inspector.
+fn preview(cx: &mut Cx, ui: &mut Ui, r: &Record) {
+    let md = |t: &str| t.trim().is_empty();
+    match r {
+        Record::Node(n) => {
+            node_view(cx, ui, n, 16.0);
+            if let Some(t) = cx.s.ix.proof_path(n).and_then(|p| cx.s.docs.get(&p).map(|d| d.draft.clone())).or_else(|| cx.s.ix.proof_text(&cx.s.p, n)) {
+                ui.separator();
+                cx.math(ui, &t, 15.0);
+            } else if !md(&n.proof) {
+                ui.separator();
+                cx.math(ui, &n.proof.clone(), 15.0);
+            }
+        }
+        Record::Task(t) => {
+            cx.math(ui, &format!("# {}\n\n{}\n\n{}", t.title, t.objective, t.description), 15.0);
+            cx.links(ui, &t.records);
+        }
+        Record::Experiment(x) => {
+            theme::badge(ui, if x.rigor == Rigor::Heuristic { Tone::Purple } else { Tone::Blue }, "∿", x.rigor.label());
+            cx.math(ui, &format!("# {}\n\n{}\n\n**Results.** {}\n\n**Limitations.** {}", x.title, x.objective, x.results, x.limitations), 15.0);
+        }
+        Record::Reference(r) => cx.math(ui, &format!("# {}\n\n{}\n\n{}", r.title, citation(r), r.notes), 15.0),
+        Record::Journal(j) => cx.math(ui, &format!("# {}\n\n{}", j.title, j.body), 15.0),
+        Record::Edge(e) => {
+            cx.math(ui, &format!("[[{}]] *{}* [[{}]]\n\n{}", e.from, e.kind.label().to_lowercase(), e.to, e.note), 15.0);
+        }
+        Record::Evidence(e) => evidence(cx, ui, e),
+    }
+}
+
+pub fn citation(r: &Reference) -> String {
+    let mut v = vec![r.authors.join(", ")];
+    v.push(r.venue.clone());
+    v.extend(r.year.map(|y| y.to_string()));
+    v.retain(|s| !s.is_empty());
+    v.join(". ")
+}
+
+fn node_view(cx: &mut Cx, ui: &mut Ui, n: &Node, size: f32) {
+    cx.math(ui, &format!("**{}** ({})", n.kind.label(), n.title), size);
+    if n.statement.trim().is_empty() {
+        ui.weak("No statement recorded");
+    } else {
+        cx.math(ui, &n.statement, size);
+    }
+    for (l, v) in [("Hypotheses", &n.hypotheses), ("Conclusions", &n.conclusions)] {
+        if !v.is_empty() {
+            let items: String = v.iter().map(|h| format!("- {}\n", h.replace('\n', "\n  "))).collect();
+            cx.math(ui, &format!("**{l}.**\n\n{items}"), size - 1.0);
+        }
+    }
+}
+
+// --- Document editor --------------------------------------------------------------------------------
+
+pub fn document(cx: &mut Cx, ui: &mut Ui, rel: &str) {
+    if let Err(e) = cx.s.edit_doc(rel) {
+        ui.colored_label(theme::color(Tone::Red), e);
+        return;
+    }
+    let Some(mut e) = cx.s.docs.remove(rel) else { return };
+    let owner = rel.strip_prefix(".mathres/proofs/").and_then(|r| r.strip_suffix(".md")).map(String::from);
+    let mut cmd = None;
+    let find_key = ui.make_persistent_id(("find", rel));
+    let mut find: Option<String> = ui.data(|d| d.get_temp(find_key)).unwrap_or(None);
+    let mut jump = false;
+    ui.horizontal_wrapped(|ui| {
+        if let Some(o) = owner.as_ref().filter(|o| cx.s.ix.exists(o)) {
+            ui.label("Proof of");
+            cx.link(ui, o);
+        } else {
+            ui.monospace(rel);
+        }
+        if e.rel.is_none() && e.draft.is_empty() {
+            ui.weak("new document, created on first save");
+        } else {
+            cmd = chrome(ui, &mut e);
+        }
+        if ui.selectable_label(find.is_some(), "Find").on_hover_text("Ctrl+F").clicked() || ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
+            find = if find.is_some() { None } else { Some(String::new()) };
+        }
+        if let Some(f) = &mut find {
+            let r = ui.add(TextEdit::singleline(f).hint_text("find").desired_width(140.0));
+            let n = if f.is_empty() { 0 } else { e.draft.to_lowercase().matches(&f.to_lowercase()).count() };
+            ui.weak(format!("{n} matches"));
+            jump = ui.small_button("Next").clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
+        }
+        ui.menu_button("Insert", |ui| {
+            for (n, t) in [
+                ("Theorem", "\n\\begin{theorem}[Title]\n\n\\end{theorem}\n"),
+                ("Lemma", "\n\\begin{lemma}\n\n\\end{lemma}\n"),
+                ("Proof", "\n\\begin{proof}\n\n\\end{proof}\n"),
+                ("Numbered equation", "\n$$\n\n\\label{eq:name}\n$$\n"),
+                ("Record link", "[[record-id]]"),
+            ] {
+                if ui.button(n).clicked() {
+                    e.draft.push_str(t);
+                    ui.close();
+                }
+            }
+        });
+    });
+    cmd = banner(ui, &e, false).or(cmd);
+    ui.separator();
+    let mut text = e.draft.clone();
+    let shown = e.draft.clone();
+    let f = find.clone().unwrap_or_default();
+    split(
+        ui,
+        rel,
+        |ui| {
+            let rows = ((ui.available_height() / 17.0) as usize).max(12);
+            let mut out = code_edit(ui, &mut text, rows, f32::INFINITY);
+            if jump && !f.is_empty() {
+                let chars: Vec<char> = text.to_lowercase().chars().collect();
+                let pat: Vec<char> = f.to_lowercase().chars().collect();
+                let from = out.state.cursor.char_range().map_or(0, |r| r.primary.index.0.max(r.secondary.index.0));
+                let hit = |s: usize| (s..chars.len().saturating_sub(pat.len() - 1)).find(|&i| chars[i..i + pat.len()] == pat[..]);
+                if let Some(i) = hit(from).or_else(|| hit(0)) {
+                    let c = |k: usize| egui::text::CCursor::new(k);
+                    out.state.cursor.set_char_range(Some(egui::text::CCursorRange::two(c(i), c(i + pat.len()))));
+                    out.state.store(ui.ctx(), out.response.id);
+                    let at = out.galley.pos_from_cursor(c(i)).translate(out.galley_pos.to_vec2());
+                    ui.scroll_to_rect(at, Some(Align::Center));
+                    out.response.request_focus();
+                }
+            }
+        },
+        |ui| cx.math(ui, &shown, 16.0),
+    );
+    e.draft = text;
+    e.track();
+    cx.s.docs.insert(rel.into(), e);
+    ui.data_mut(|d| d.insert_temp(find_key, find));
+    match cmd {
+        Some(Cmd::Save) => {
+            cx.s.save_doc(rel);
+        }
+        Some(c) => {
+            if let Some(e) = cx.s.docs.get_mut(rel) {
+                if matches!(c, Cmd::Mine) { e.keep_mine() } else { e.take_theirs() }
+            }
+        }
+        None => {}
+    }
+}
+
+/// Formulas in a document that cannot be typeset.
+pub fn broken_formulas(text: &str) -> Vec<(String, String)> {
+    use crate::markdown::{parse, Block, Inline};
+    fn inl(v: &[Inline], out: &mut Vec<String>) {
+        out.extend(v.iter().filter_map(|i| if let Inline::Math(t) = i { Some(t.clone()) } else { None }));
+    }
+    fn walk(v: &[Block], out: &mut Vec<String>) {
+        for b in v {
+            match b {
+                Block::Para(i) | Block::Heading(_, i) => inl(i, out),
+                Block::Math { tex, .. } => out.push(tex.clone()),
+                Block::Quote(v) | Block::Env { body: v, .. } => walk(v, out),
+                Block::List(_, items) => items.iter().for_each(|v| walk(v, out)),
+                Block::Table(r) => r.iter().flatten().for_each(|c| inl(c, out)),
+                Block::Code(_) | Block::Rule => {}
+            }
+        }
+    }
+    let mut all = vec![];
+    walk(&parse(text), &mut all);
+    all.into_iter().filter_map(|t| check_tex(&t).err().map(|e| (t, e))).collect()
+}
+
+// --- Source viewer ------------------------------------------------------------------------------------
+
+#[derive(Clone)]
+struct Loaded {
+    stamp: String,
+    text: Res<std::sync::Arc<String>>,
+}
+
+pub fn source(cx: &mut Cx, ui: &mut Ui, rel: &str) {
+    let key = egui::Id::unique(("src", rel));
+    let stamp = cx.s.ix.sources.get(rel).map(|s| format!("{}{}", s.modified, s.len)).unwrap_or_default();
+    let cached: Option<Loaded> = ui.data(|d| d.get_temp(key));
+    let l = cached.filter(|c| c.stamp == stamp).unwrap_or_else(|| {
+        let l = Loaded { stamp, text: cx.s.read(rel).map(std::sync::Arc::new) };
+        ui.data_mut(|d| d.insert_temp(key, l.clone()));
+        l
+    });
+    let text = match &l.text {
+        Ok(t) => t.clone(),
+        Err(e) => {
+            ui.colored_label(theme::color(Tone::Red), format!("{rel}: {e}"));
+            return;
+        }
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.monospace(rel);
+        if ui.button("Edit").on_hover_text("Open in the text editor").clicked() {
+            cx.acts.push(Act::Open(Tab::Doc(rel.into())));
+        }
+        if let Some(sy) = cx.s.ix.sources.get(rel).and_then(|s| s.symbols.clone()).filter(|s| !s.is_empty()) {
+            ComboBox::from_id_salt("decl").selected_text(format!("{} declarations", sy.len())).width(260.0).show_ui(ui, |ui| {
+                for s in sy {
+                    let st = cx.s.ix.decl_status(&s.name).status;
+                    if ui.selectable_label(false, format!("{} {} {}", theme::formal_icon(st), s.kind, s.name)).clicked() {
+                        cx.v.goto_line = Some((rel.into(), s.line));
+                    }
+                }
+            });
+        }
+    });
+    ui.separator();
+    let lang = if rel.ends_with(".lean") { Lang::Lean } else { Lang::Other };
+    let lines: Vec<&str> = text.lines().collect();
+    let h = 17.0;
+    let goto = cx.v.goto_line.take_if(|g| g.0 == rel).map(|g| g.1);
+    let mark_key = key.with("mark");
+    if let Some(g) = goto {
+        ui.data_mut(|d| d.insert_temp(mark_key, g));
+    }
+    let mark: usize = ui.data(|d| d.get_temp(mark_key)).unwrap_or(0);
+    let mut sa = ScrollArea::both().auto_shrink(false);
+    if let Some(g) = goto {
+        sa = sa.vertical_scroll_offset((g.saturating_sub(8)) as f32 * h);
+    }
+    ui.spacing_mut().item_spacing.y = 0.0;
+    sa.show_rows(ui, h, lines.len(), |ui, r| {
+        for i in r {
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width().max(lines[i].chars().count() as f32 * 8.5 + 60.0), h), egui::Sense::hover());
+            if i + 1 == mark {
+                ui.painter().rect_filled(rect, 0.0, Color32::from_rgb(0x2c, 0x3a, 0x4f));
+            }
+            ui.painter().text(rect.left_top() + vec2(38.0, 0.0), egui::Align2::RIGHT_TOP, format!("{}", i + 1), FontId::monospace(12.0), theme::DIM);
+            let g = ui.fonts_mut(|f| f.layout_job(highlight(lines[i], lang, 13.0)));
+            ui.painter().galley(rect.left_top() + vec2(50.0, 0.0), g, theme::TEXT);
+        }
+    });
+}
+
+// --- Inspector ------------------------------------------------------------------------------------------
+
+pub fn evidence(cx: &mut Cx, ui: &mut Ui, e: &Evidence) {
+    let ok = cx.s.ix.entry(&e.id).is_some_and(|x| x.attested);
+    let tone = match e.outcome {
+        Outcome::Verified => Tone::Green,
+        Outcome::VerifiedWithAssumptions => Tone::Yellow,
+        Outcome::Failed => Tone::Red,
+    };
+    ui.horizontal_wrapped(|ui| {
+        theme::badge(ui, tone, "Lean", e.outcome.label());
+        if !ok {
+            theme::badge(ui, Tone::Gray, "?", "not produced on this machine").on_hover_text("This record is missing a valid local signature, so it does not count. Run verification to confirm it here.");
+        }
+        let stale = cx.s.ix.stale_files(e);
+        if !stale.is_empty() {
+            theme::badge(ui, Tone::Gray, "⟳", "stale").on_hover_text(format!("Changed since: {}", stale.join(", ")));
+        }
+    });
+    ui.label(&e.detail);
+    egui::Grid::new(("ev", &e.id)).num_columns(2).spacing([12.0, 3.0]).show(ui, |ui| {
+        let axioms = if e.axioms.is_empty() { "none".into() } else { e.axioms.join(", ") };
+        for (k, v) in [
+            ("Declaration", e.declaration.as_str()),
+            ("Formal statement", &e.formal_statement),
+            ("Axioms", &axioms),
+            ("Non-standard axioms", &e.custom_axioms.join(", ")),
+            ("Toolchain", &e.toolchain),
+            ("Lean", &e.lean_version),
+            ("Checked", &e.finished),
+            ("Commands", &e.commands.join("\n")),
+        ] {
+            if !v.is_empty() {
+                ui.weak(k);
+                ui.add(egui::Label::new(RichText::new(v).monospace().size(12.0)).wrap());
+                ui.end_row();
+            }
+        }
+    });
+    ui.push_id(&e.id, |ui| {
+        egui::CollapsingHeader::new(format!("Fingerprint ({} files)", e.fingerprint.len())).show(ui, |ui| {
+            for (f, h) in &e.fingerprint {
+                ui.monospace(if h.is_empty() { format!("(absent)  {f}") } else { format!("{}  {f}", &h[..h.len().min(12)]) });
+            }
+        });
+        egui::CollapsingHeader::new("Compiler output").show(ui, |ui| ui.add(egui::Label::new(RichText::new(&e.output).monospace().size(11.5)).wrap()));
+    });
+}
+
+pub fn inspector(cx: &mut Cx, ui: &mut Ui) {
+    let Some(id) = cx.s.focus.clone() else {
+        ui.weak("Select a record to see its statement, proof, dependencies and evidence.");
+        return;
+    };
+    let ix = cx.s.ix.clone();
+    let d = cx.s.d.clone();
+    let Some(entry) = ix.entry(&id) else {
+        ui.weak(format!("{id} no longer exists."));
+        return;
+    };
+    if let Some(e) = &entry.error {
+        ui.colored_label(theme::color(Tone::Red), format!("⚠ {} is invalid on disk: {e}. Showing the last valid version.", entry.rel));
+    }
+    let Some(rec) = entry.record.clone() else { return };
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(rec.title()).strong().size(15.0).color(Color32::WHITE));
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(&id).monospace().size(12.0).color(theme::DIM));
+        if ui.small_button("Edit").clicked() {
+            cx.acts.push(Act::Open(Tab::Record(id.clone())));
+        }
+        if ui.small_button("Copy id").clicked() {
+            ui.ctx().copy_text(id.clone());
+        }
+        if rec.as_node().is_some() {
+            if ui.small_button("Graph").clicked() {
+                cx.acts.push(Act::ShowInGraph(id.clone()));
+            }
+            if ui.small_button("Frontier").on_hover_text("Open prerequisites of this result").clicked() {
+                cx.acts.push(Act::Frontier(id.clone()));
+            }
+            if ui.small_button("Handoff").clicked() {
+                cx.acts.push(Act::Handoff(vec![id.clone()]));
+            }
+        }
+    });
+    ui.add_space(4.0);
+    if let Record::Node(n) = &*rec {
+        ui.horizontal_wrapped(|ui| {
+            let (t, i, l) = theme::node_label(n, d.an.unconditional(&id));
+            theme::badge(ui, t, i, &l);
+            let f = ix.formal(n);
+            theme::badge(ui, f.status.tone(), theme::formal_icon(f.status), &format!("Formal: {}", f.status.label())).on_hover_text(f.why);
+            theme::badge(ui, n.review_status.tone(), "◉", &format!("Review: {}", n.review_status.label()));
+            if n.workflow_status != WorkflowStatus::Active {
+                theme::badge(ui, Tone::Gray, "⚑", n.workflow_status.label());
+            }
+            if let Some(r) = n.rigor {
+                theme::badge(ui, Tone::Purple, "∿", r.label());
+            }
+            if d.an.idx(&id).is_some_and(|i| !d.an.prereqs[i].is_empty()) {
+                support_badge(ui, d.an.support_of(&id));
+            }
+        });
+        ui.add_space(4.0);
+        node_view(cx, ui, n, 15.0);
+        if let Some(f) = &n.failure {
+            theme::section(ui, f.kind.label());
+            if !f.target.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.weak("Target:");
+                    cx.link(ui, &f.target);
+                    ui.weak("(its status is not affected)");
+                });
+            }
+            for (k, v) in [("Fails at", &f.point_of_failure), ("Invalid inference", &f.invalid_inference), ("Might work if", &f.might_work_if)] {
+                if !v.is_empty() {
+                    cx.math(ui, &format!("**{k}.** {v}"), 14.0);
+                }
+            }
+            if !f.counterexample.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.weak("Counterexample:");
+                    cx.link(ui, &f.counterexample);
+                });
+            }
+        }
+        if let Some(i) = d.an.idx(&id) {
+            let inf = &d.an.info[i];
+            let names = |v: &[graph::Req]| -> Vec<String> {
+                v.iter().map(|r| match r { graph::Req::Node(j) => d.an.id(*j).to_string(), graph::Req::Missing(m) => m.clone(), _ => String::new() }).collect()
+            };
+            if !inf.mandatory.is_empty() {
+                theme::section(ui, "Depends on");
+                for x in names(&inf.mandatory) {
+                    dep_row(cx, ui, &ix, &d.an, &x);
+                }
+            }
+            if !inf.alternatives.is_empty() {
+                theme::section(ui, "Proof routes (one complete route is enough)");
+                for a in &inf.alternatives {
+                    ui.label(if a.live { a.label.clone() } else { format!("{} (failed or abandoned)", a.label) });
+                    ui.indent(&a.label, |ui| req_tree(cx, ui, &ix, &d.an, &a.req));
+                }
+            }
+            if !d.an.dependents[i].is_empty() {
+                theme::section(ui, &format!("Needed by {} ({} in total downstream)", d.an.dependents[i].len(), d.an.downstream[i]));
+                for &x in d.an.dependents[i].iter().take(40) {
+                    dep_row(cx, ui, &ix, &d.an, d.an.id(x));
+                }
+            }
+        }
+        if !n.lean.is_empty() {
+            theme::section(ui, "Lean");
+            for l in &n.lean {
+                ui.horizontal_wrapped(|ui| {
+                    let f = ix.decl_status(l.decl());
+                    theme::badge(ui, f.status.tone(), theme::formal_icon(f.status), f.status.label()).on_hover_text(&f.why);
+                    let loc = l.file().map(|f| (f.to_string(), ix.locate(l.decl()).map_or(1, |x| x.1))).or_else(|| ix.locate(l.decl()));
+                    let name = RichText::new(l.decl()).monospace();
+                    match loc {
+                        Some((f, line)) => {
+                            if ui.link(name).on_hover_text(format!("{f}:{line}")).clicked() {
+                                cx.acts.push(Act::Source(f, Some(line)));
+                            }
+                        }
+                        None => {
+                            ui.label(name);
+                        }
+                    }
+                });
+                let c = l.correspondence();
+                ui.weak(format!("Matches the informal statement? {}", c.label()));
+                if let Some((e, _)) = ix.evidence(l.decl()).first() {
+                    egui::CollapsingHeader::new(format!("Latest evidence, {}", e.finished)).id_salt(l.decl()).show(ui, |ui| evidence(cx, ui, e));
+                }
+            }
+            if ui.button("Verify…").clicked() {
+                cx.acts.push(Act::Verify(vec![id.clone()]));
+            }
+        }
+        if let Some(t) = ix.proof_text(&cx.s.p, n) {
+            egui::CollapsingHeader::new(RichText::new("Proof").strong()).default_open(false).show(ui, |ui| {
+                if let Some(p) = ix.proof_path(n) {
+                    if ui.link(&p).clicked() {
+                        cx.acts.push(Act::Open(Tab::Doc(p.clone())));
+                    }
+                }
+                cx.math(ui, &t, 14.0);
+            });
+        }
+        if !n.sources.is_empty() {
+            theme::section(ui, "Sources");
+            for s in &n.sources {
+                if ui.link(s).clicked() {
+                    let (f, l) = split_source(s);
+                    cx.acts.push(Act::Source(f, l));
+                }
+            }
+        }
+        if !n.references.is_empty() {
+            theme::section(ui, "References");
+            cx.links(ui, &n.references);
+        }
+        let meta: Vec<String> = [("area", &n.area), ("author", &n.author), ("provenance", &n.provenance), ("confidence", &n.confidence), ("created", &n.created)]
+            .iter()
+            .filter(|(_, v)| !v.is_empty())
+            .map(|(k, v)| format!("{k}: {v}"))
+            .chain((!n.tags.is_empty()).then(|| format!("tags: {}", n.tags.join(", "))))
+            .chain([format!("modified: {}", entry.modified_at())])
+            .collect();
+        theme::section(ui, "Details");
+        meta.iter().for_each(|m| {
+            ui.weak(m);
+        });
+        if !n.review_notes.is_empty() {
+            cx.math(ui, &format!("*Review notes.* {}", n.review_notes), 14.0);
+        }
+    } else {
+        preview(cx, ui, &rec);
+    }
+    let back: Vec<(String, String)> = ix
+        .backlinks(&id)
+        .filter(|(s, r)| !(r.len() == 1 && r.contains(&RefRole::Dependency)) || ix.node(s).is_none())
+        .map(|(s, r)| (s.clone(), r.iter().map(|x| x.label()).collect::<Vec<_>>().join(", ")))
+        .collect();
+    if !back.is_empty() {
+        theme::section(ui, &format!("Referenced by ({})", back.len()));
+        for (s, why) in back.iter().take(60) {
+            ui.horizontal_wrapped(|ui| {
+                match ix.get(s).map(|r| &**r) {
+                    Some(Record::Edge(e)) => {
+                        let (other, verb) = if e.from == id { (&e.to, format!("{} →", e.kind.label())) } else { (&e.from, format!("← {}", e.kind.label())) };
+                        ui.weak(verb);
+                        cx.link(ui, other);
+                    }
+                    Some(_) => {
+                        cx.link(ui, s);
+                        ui.weak(why);
+                    }
+                    None => {
+                        if ui.link(s).clicked() {
+                            cx.acts.push(Act::Open(Tab::Doc(s.clone())));
+                        }
+                        ui.weak("mentions this");
+                    }
+                }
+            });
+        }
+    }
+}
+
+fn dep_row(cx: &mut Cx, ui: &mut Ui, ix: &Index, an: &Analysis, id: &str) {
+    ui.horizontal(|ui| {
+        match ix.node(id) {
+            Some(n) => {
+                let (t, i, l) = theme::node_label(n, an.unconditional(id));
+                ui.label(RichText::new(i).color(theme::color(t))).on_hover_text(l);
+            }
+            None => {
+                ui.label(RichText::new("✖").color(theme::color(Tone::Red))).on_hover_text("missing record");
+            }
+        }
+        cx.link(ui, id);
+        if let Some(n) = ix.node(id) {
+            ui.add(egui::Label::new(RichText::new(&n.title).color(theme::DIM).size(12.5)).truncate());
+        }
+    });
+}
+fn req_tree(cx: &mut Cx, ui: &mut Ui, ix: &Index, an: &Analysis, r: &graph::Req) {
+    match r {
+        graph::Req::Node(i) => dep_row(cx, ui, ix, an, an.id(*i)),
+        graph::Req::Missing(m) => dep_row(cx, ui, ix, an, m),
+        graph::Req::All(v) => v.iter().for_each(|r| req_tree(cx, ui, ix, an, r)),
+        graph::Req::Any(v) => {
+            ui.weak("any one of:");
+            ui.indent("any", |ui| v.iter().for_each(|r| req_tree(cx, ui, ix, an, r)));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn highlighting_preserves_text() {
+        let t = "# T\n$x$ and [[a]] [b\n$$\ny\n$$\n```\nz $\n```\n\\begin{proof}\n";
+        for l in [Lang::Markdown, Lang::Lean, Lang::Other] {
+            assert_eq!(highlight(t, l, 12.0).text, t);
+        }
+        let l = "theorem a : \"s -- \" = x := by -- c\n/- b\n-/\ndef é := 1";
+        assert_eq!(highlight(l, Lang::Lean, 12.0).text, l);
+    }
+    #[test]
+    fn broken_formulas_are_found() {
+        let b = broken_formulas("ok $x$\n\n- bad $\\nosuch{1}$\n\n$$\\alpha$$");
+        assert_eq!(b.len(), 1, "{b:?}");
+    }
+}

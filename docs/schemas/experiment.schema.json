@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Experiment",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "default": ""
+    },
+    "title": {
+      "type": "string",
+      "default": ""
+    },
+    "objective": {
+      "type": "string",
+      "default": ""
+    },
+    "rigor": {
+      "$ref": "#/$defs/Rigor",
+      "default": "heuristic"
+    },
+    "language": {
+      "type": "string",
+      "default": ""
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "parameters": {
+      "type": "object",
+      "additionalProperties": true,
+      "default": {}
+    },
+    "precision": {
+      "type": "string",
+      "default": ""
+    },
+    "seeds": {
+      "type": "array",
+      "items": true,
+      "default": []
+    },
+    "outputs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "environment": {
+      "type": "object",
+      "additionalProperties": true,
+      "default": {}
+    },
+    "results": {
+      "type": "string",
+      "default": ""
+    },
+    "limitations": {
+      "type": "string",
+      "default": ""
+    },
+    "reproduce": {
+      "description": "Instructions for a human. MathResearch Studio never executes them.",
+      "type": "string",
+      "default": ""
+    },
+    "records": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "area": {
+      "type": "string",
+      "default": ""
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "author": {
+      "type": "string",
+      "default": ""
+    },
+    "created": {
+      "type": "string",
+      "default": ""
+    },
+    "modified": {
+      "type": "string",
+      "default": ""
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "Rigor": {
+      "description": "How much a computation proves.",
+      "type": "string",
+      "enum": [
+        "heuristic",
+        "interval_certified",
+        "exact_certified",
+        "formally_verified"
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "title"
+  ]
+}

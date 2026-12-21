@@ -1,0 +1,185 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Task",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "default": ""
+    },
+    "title": {
+      "type": "string",
+      "default": ""
+    },
+    "status": {
+      "$ref": "#/$defs/TaskStatus",
+      "default": "backlog"
+    },
+    "priority": {
+      "$ref": "#/$defs/Priority",
+      "default": "normal"
+    },
+    "objective": {
+      "type": "string",
+      "default": ""
+    },
+    "description": {
+      "type": "string",
+      "default": ""
+    },
+    "records": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "parent": {
+      "type": "string",
+      "default": ""
+    },
+    "depends_on": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "acceptance": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Criterion"
+      },
+      "default": []
+    },
+    "assignee": {
+      "type": "string",
+      "default": ""
+    },
+    "deliverables": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "progress": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Progress"
+      },
+      "default": []
+    },
+    "results": {
+      "description": "Ids of mathematical records produced by this task.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "area": {
+      "type": "string",
+      "default": ""
+    },
+    "milestone": {
+      "type": "string",
+      "default": ""
+    },
+    "packet": {
+      "type": "string",
+      "default": ""
+    },
+    "strategy": {
+      "type": "string",
+      "default": ""
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "created": {
+      "type": "string",
+      "default": ""
+    },
+    "modified": {
+      "type": "string",
+      "default": ""
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "TaskStatus": {
+      "type": "string",
+      "enum": [
+        "backlog",
+        "active",
+        "blocked",
+        "completed",
+        "abandoned"
+      ]
+    },
+    "Priority": {
+      "type": "string",
+      "enum": [
+        "low",
+        "normal",
+        "high",
+        "critical"
+      ]
+    },
+    "Criterion": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "done": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          "required": [
+            "text"
+          ]
+        }
+      ]
+    },
+    "Progress": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "by": {
+              "type": "string"
+            },
+            "note": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "note"
+          ]
+        }
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "title"
+  ]
+}

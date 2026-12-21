@@ -1,0 +1,24 @@
+{
+  "id": "obs-no-uniform-descent",
+  "type": "obstruction",
+  "title": "No uniform number of steps forces descent",
+  "statement": "For every $K$ there is $n$ with $T^j(n) \\ge n$ for all $1 \\le j \\le K$.",
+  "math_status": "proved",
+  "depends_on": [
+    "lem-mersenne-growth"
+  ],
+  "area": "dynamics/divergence",
+  "failure": {
+    "target": "conj-finite-stopping",
+    "kind": "impossibility",
+    "assumptions": [
+      "One $K$ works for every $n$"
+    ],
+    "point_of_failure": "The choice of $K$ independent of $n$",
+    "invalid_inference": "Finite stopping times for each $n$ do not give a common bound.",
+    "might_work_if": "$K$ is allowed to depend on $n$"
+  },
+  "proof": "Take $n = 2^K-1$ in [[lem-mersenne-growth]].",
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}

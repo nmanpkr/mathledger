@@ -1,0 +1,17 @@
+{
+  "id": "cor-few-cycles",
+  "type": "corollary",
+  "title": "Finitely many cycles of each length",
+  "statement": "Assume [[hyp-gap]]. For each $k$ there are finitely many cycles of length $k$, with explicitly bounded least elements.",
+  "math_status": "conditional",
+  "hypotheses": [
+    "The gap hypothesis"
+  ],
+  "depends_on": [
+    "thm-cycle-bound"
+  ],
+  "area": "dynamics/cycles",
+  "proof": "Only finitely many values of $n_{\\min}$ are allowed by [[thm-cycle-bound]], and a cycle is determined by any of its elements.",
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}

@@ -1,0 +1,11 @@
+{
+  "id": "note-density-lesson",
+  "title": "Why the density route fails",
+  "kind": "interpretation",
+  "at": "2026-01-07T15:00:00Z",
+  "author": "demo researcher",
+  "body": "The failure of [[strat-density-upgrade]] says nothing about [[conj-finite-stopping]] itself. It only shows that density information alone is too weak.",
+  "records": [
+    "strat-density-upgrade"
+  ]
+}

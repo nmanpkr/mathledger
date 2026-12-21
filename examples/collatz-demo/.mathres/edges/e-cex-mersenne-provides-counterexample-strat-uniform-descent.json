@@ -1,0 +1,6 @@
+{
+  "id": "e-cex-mersenne-provides-counterexample-strat-uniform-descent",
+  "from": "cex-mersenne",
+  "kind": "provides_counterexample",
+  "to": "strat-uniform-descent"
+}

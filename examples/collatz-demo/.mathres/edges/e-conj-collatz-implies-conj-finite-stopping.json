@@ -1,0 +1,6 @@
+{
+  "id": "e-conj-collatz-implies-conj-finite-stopping",
+  "from": "conj-collatz",
+  "kind": "implies",
+  "to": "conj-finite-stopping"
+}

@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Manifest",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "project_id": {
+      "type": "string"
+    },
+    "title": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string",
+      "default": ""
+    },
+    "objectives": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Objective"
+      },
+      "default": []
+    },
+    "source_dirs": {
+      "description": "Directories scanned for source files, relative to the project root.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "lean": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LeanConfig"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "preferences": {
+      "$ref": "#/$defs/Preferences",
+      "default": {
+        "autosave_seconds": 3,
+        "record_events": true,
+        "default_tab": "dashboard",
+        "default_graph_view": "main"
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "project_id",
+    "title"
+  ],
+  "additionalProperties": true,
+  "$defs": {
+    "Objective": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "default": ""
+        },
+        "record": {
+          "description": "Record this objective is about, if any.",
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    },
+    "LeanConfig": {
+      "type": "object",
+      "properties": {
+        "workspace": {
+          "description": "Directory holding `lean-toolchain` and the lakefile, relative to the project root.",
+          "type": "string",
+          "default": ""
+        },
+        "src_dir": {
+          "description": "Lake `srcDir` relative to the workspace, if not the workspace itself.",
+          "type": "string"
+        }
+      }
+    },
+    "Preferences": {
+      "type": "object",
+      "properties": {
+        "autosave_seconds": {
+          "description": "Seconds of inactivity before an edited document is saved; 0 disables autosave.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "default": 3
+        },
+        "record_events": {
+          "description": "Append observed record changes to `journal/events/`.",
+          "type": "boolean",
+          "default": true
+        },
+        "default_tab": {
+          "type": "string",
+          "default": "dashboard"
+        },
+        "default_graph_view": {
+          "type": "string",
+          "default": "main"
+        },
+        "dashboard_hidden": {
+          "description": "Dashboard section keys to hide.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

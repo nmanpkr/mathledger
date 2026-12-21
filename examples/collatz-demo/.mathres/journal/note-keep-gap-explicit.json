@@ -1,0 +1,12 @@
+{
+  "id": "note-keep-gap-explicit",
+  "title": "Keep the gap estimate as an explicit hypothesis",
+  "kind": "decision",
+  "at": "2026-01-06T11:30:00Z",
+  "author": "demo researcher",
+  "body": "We keep [[hyp-gap]] as a separate record rather than citing it inside proofs, so that [[thm-cycle-bound]] is visibly conditional.",
+  "records": [
+    "hyp-gap",
+    "thm-cycle-bound"
+  ]
+}

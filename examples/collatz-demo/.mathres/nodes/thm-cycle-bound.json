@@ -1,0 +1,19 @@
+{
+  "id": "thm-cycle-bound",
+  "type": "theorem",
+  "title": "Conditional bound for the least element of a cycle",
+  "statement": "Assume [[hyp-gap]] with constant $C$. If a cycle of $T$ has length $k$ and contains $o\\ge1$ odd elements, then its least element satisfies $n_{\\min} \\le \\tfrac{1}{3}\\, o\\, k^{C}$.",
+  "hypotheses": [
+    "The gap hypothesis with constant $C$"
+  ],
+  "math_status": "conditional",
+  "depends_on": [
+    "hyp-gap",
+    "lem-even-step",
+    "lem-odd-step"
+  ],
+  "area": "dynamics/cycles",
+  "review_status": "in_review",
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}

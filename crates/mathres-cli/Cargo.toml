@@ -1,0 +1,19 @@
+[package]
+name = "mathres-cli"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[[bin]]
+name = "mathres"
+path = "src/main.rs"
+
+[dependencies]
+mathres-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing-subscriber.workspace = true
+clap = { version = "4", features = ["derive"] }
+
+[dev-dependencies]
+tempfile = "3"

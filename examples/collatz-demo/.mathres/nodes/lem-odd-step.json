@@ -1,0 +1,20 @@
+{
+  "id": "lem-odd-step",
+  "type": "lemma",
+  "title": "Odd step",
+  "statement": "$T(2m+1) = 3m+2$ for all $m \\in \\mathbb{N}$.",
+  "math_status": "proved",
+  "review_status": "reviewed",
+  "depends_on": [
+    "def-shortcut-map"
+  ],
+  "area": "arithmetic/parity",
+  "lean": [
+    {
+      "decl": "CollatzDemo.T_odd",
+      "file": "lean/CollatzDemo/Basic.lean"
+    }
+  ],
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}

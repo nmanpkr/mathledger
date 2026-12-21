@@ -1,0 +1,15 @@
+{
+  "id": "task-gap-source",
+  "title": "Find a precise source for the gap hypothesis",
+  "status": "blocked",
+  "priority": "normal",
+  "records": [
+    "hyp-gap"
+  ],
+  "area": "dynamics/cycles",
+  "strategy": "cycle-equation",
+  "progress": [
+    "Waiting for library access."
+  ],
+  "created": "2026-01-05T09:00:00Z"
+}

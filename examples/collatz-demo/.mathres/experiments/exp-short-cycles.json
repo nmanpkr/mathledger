@@ -1,0 +1,28 @@
+{
+  "id": "exp-short-cycles",
+  "title": "Exhaustive search for short cycles",
+  "objective": "Exclude nontrivial cycles of length at most 16",
+  "rigor": "exact_certified",
+  "language": "Python",
+  "sources": [
+    "experiments/short_cycles.py"
+  ],
+  "parameters": {
+    "K": 16
+  },
+  "precision": "exact integers",
+  "outputs": [
+    "experiments/short_cycles.json"
+  ],
+  "environment": {
+    "python": "3.11.9"
+  },
+  "results": "k <= 16: 131070 parity vectors, cycles found: [(1, 2)]",
+  "limitations": "Correctness of the program has not been independently reviewed and it is not formally verified.",
+  "reproduce": "From the project root: `python experiments/short_cycles.py 16`",
+  "records": [
+    "cert-short-cycles"
+  ],
+  "area": "computation",
+  "created": "2026-01-05T09:00:00Z"
+}

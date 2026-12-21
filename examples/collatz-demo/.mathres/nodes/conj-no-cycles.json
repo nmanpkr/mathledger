@@ -1,0 +1,15 @@
+{
+  "id": "conj-no-cycles",
+  "type": "conjecture",
+  "title": "No nontrivial cycles",
+  "statement": "The only cycle of $T$ on the positive integers is $\\{1,2\\}$.",
+  "depends_on": [
+    "lem-trivial-cycle"
+  ],
+  "area": "dynamics/cycles",
+  "tags": [
+    "open-core"
+  ],
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}

@@ -1,0 +1,6 @@
+{
+  "id": "e-num-stopping-times-supports-computationally-conj-finite-stopping",
+  "from": "num-stopping-times",
+  "kind": "supports_computationally",
+  "to": "conj-finite-stopping"
+}

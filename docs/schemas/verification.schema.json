@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Evidence",
+  "description": "Evidence for exactly one Lean declaration. Written by `mathres verify` / the GUI only.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "default": ""
+    },
+    "declaration": {
+      "type": "string",
+      "default": ""
+    },
+    "records": {
+      "description": "Records that linked this declaration when it was checked.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "outcome": {
+      "$ref": "#/$defs/Outcome",
+      "default": "verification_failed"
+    },
+    "detail": {
+      "type": "string",
+      "default": ""
+    },
+    "formal_statement": {
+      "description": "Elaborated type as printed by Lean.",
+      "type": "string",
+      "default": ""
+    },
+    "axioms": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "custom_axioms": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "uses_sorry": {
+      "type": "boolean",
+      "default": false
+    },
+    "source_file": {
+      "type": "string",
+      "default": ""
+    },
+    "toolchain": {
+      "type": "string",
+      "default": ""
+    },
+    "lean_version": {
+      "type": "string",
+      "default": ""
+    },
+    "fingerprint": {
+      "description": "path -> sha256 of the source, its local imports, and toolchain/Lake configuration.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {}
+    },
+    "commands": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "output": {
+      "type": "string",
+      "default": ""
+    },
+    "started": {
+      "type": "string",
+      "default": ""
+    },
+    "finished": {
+      "type": "string",
+      "default": ""
+    },
+    "attestation": {
+      "description": "HMAC over the record with a per-machine key kept outside the project.",
+      "type": "string",
+      "default": ""
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "Outcome": {
+      "type": "string",
+      "enum": [
+        "verified",
+        "verified_with_additional_assumptions",
+        "verification_failed"
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "declaration",
+    "outcome"
+  ]
+}

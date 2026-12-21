@@ -1,0 +1,6 @@
+{
+  "id": "e-conj-collatz-implies-conj-no-cycles",
+  "from": "conj-collatz",
+  "kind": "implies",
+  "to": "conj-no-cycles"
+}

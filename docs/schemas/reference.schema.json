@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Reference",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "default": ""
+    },
+    "title": {
+      "type": "string",
+      "default": ""
+    },
+    "authors": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "year": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int32",
+      "default": null
+    },
+    "venue": {
+      "type": "string",
+      "default": ""
+    },
+    "doi": {
+      "type": "string",
+      "default": ""
+    },
+    "arxiv": {
+      "type": "string",
+      "default": ""
+    },
+    "url": {
+      "type": "string",
+      "default": ""
+    },
+    "file": {
+      "description": "Project-relative path to a local copy.",
+      "type": "string",
+      "default": ""
+    },
+    "bibtex": {
+      "type": "string",
+      "default": ""
+    },
+    "notes": {
+      "type": "string",
+      "default": ""
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "created": {
+      "type": "string",
+      "default": ""
+    },
+    "modified": {
+      "type": "string",
+      "default": ""
+    }
+  },
+  "additionalProperties": true,
+  "required": [
+    "id",
+    "title"
+  ]
+}

@@ -1,0 +1,24 @@
+[package]
+name = "mathres-core"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "UI-independent project model, storage, analysis and verification for MathResearch Studio"
+
+[dependencies]
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+tracing.workspace = true
+schemars = "1.2"
+petgraph = "0.8"
+notify = "9"
+rayon = "1"
+uuid = { version = "1", features = ["v4"] }
+sha2 = "0.10"
+hmac = "0.12"
+walkdir = "2"
+thiserror = "2"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+[dev-dependencies]
+tempfile = "3"

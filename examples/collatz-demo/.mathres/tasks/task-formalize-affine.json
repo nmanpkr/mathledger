@@ -1,0 +1,34 @@
+{
+  "id": "task-formalize-affine",
+  "title": "Formalize the affine formula",
+  "status": "active",
+  "priority": "high",
+  "objective": "Prove prop-affine-formula in Lean",
+  "records": [
+    "prop-affine-formula"
+  ],
+  "assignee": "external agent",
+  "area": "arithmetic/parity",
+  "milestone": "Formal core",
+  "deliverables": [
+    "lean/CollatzDemo/Affine.lean"
+  ],
+  "acceptance": [
+    {
+      "text": "Definition of the odd-step count",
+      "done": true
+    },
+    {
+      "text": "Induction step",
+      "done": false
+    }
+  ],
+  "progress": [
+    {
+      "at": "2026-01-06T10:00:00Z",
+      "by": "external agent",
+      "note": "Single-step lemmas are available in Basic.lean."
+    }
+  ],
+  "created": "2026-01-05T09:00:00Z"
+}

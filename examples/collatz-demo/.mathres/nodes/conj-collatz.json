@@ -1,0 +1,52 @@
+{
+  "id": "conj-collatz",
+  "type": "conjecture",
+  "title": "Collatz conjecture",
+  "statement": "For every $n \\ge 1$ there is $k \\ge 0$ with $T^k(n) = 1$.",
+  "area": "dynamics",
+  "tags": [
+    "main"
+  ],
+  "depends_on": [
+    "def-shortcut-map"
+  ],
+  "references": [
+    "ref-lagarias-1985"
+  ],
+  "strategies": [
+    {
+      "id": "split",
+      "title": "Exclude cycles and divergence",
+      "status": "active",
+      "requires": [
+        "thm-reduction",
+        "conj-no-cycles",
+        "conj-no-divergence"
+      ]
+    },
+    {
+      "id": "descent",
+      "title": "Show every stopping time is finite",
+      "requires": [
+        "lem-descent",
+        {
+          "any": [
+            "conj-finite-stopping",
+            "conj-log-stopping"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "density",
+      "title": "Upgrade the density theorem",
+      "status": "failed",
+      "requires": [
+        "ext-terras-density"
+      ],
+      "note": "See [[strat-density-upgrade]]."
+    }
+  ],
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}

@@ -1,0 +1,12 @@
+{
+  "id": "def-stopping-time",
+  "type": "definition",
+  "title": "Stopping time",
+  "statement": "The stopping time $\\sigma(n)$ is the least $k \\ge 1$ with $T^k(n) < n$, or $\\infty$ if there is none.",
+  "depends_on": [
+    "def-shortcut-map"
+  ],
+  "area": "foundations",
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}

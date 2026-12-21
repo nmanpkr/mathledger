@@ -1,0 +1,13 @@
+{
+  "id": "conj-log-stopping",
+  "type": "conjecture",
+  "title": "Logarithmic stopping times",
+  "statement": "There is $K$ with $\\sigma(n) \\le K \\log n$ for every $n \\ge 3$.",
+  "depends_on": [
+    "def-stopping-time"
+  ],
+  "area": "dynamics/divergence",
+  "confidence": "Speculative; included to illustrate an OR-group.",
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}

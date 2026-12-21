@@ -1,0 +1,11 @@
+{
+  "id": "lem-old-affine",
+  "type": "lemma",
+  "title": "Affine formula (first version)",
+  "statement": "$2^kT^k(n) = 3^{o}n + c$ for some integer $c$.",
+  "math_status": "superseded",
+  "area": "arithmetic/parity",
+  "review_notes": "Did not record that $c$ depends only on the parity vector.",
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}

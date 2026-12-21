@@ -1,0 +1,21 @@
+{
+  "id": "thm-parity-bijection",
+  "type": "theorem",
+  "title": "Parity vectors determine residues",
+  "statement": "For every $k$, the map $n \\bmod 2^k \\mapsto v_k(n)$ is a well-defined bijection $\\mathbb{Z}/2^k\\mathbb{Z} \\to \\{0,1\\}^k$.",
+  "math_status": "proved",
+  "review_status": "in_review",
+  "depends_on": [
+    "prop-affine-formula",
+    "def-parity-vector"
+  ],
+  "area": "arithmetic/parity",
+  "references": [
+    "ref-terras-1976"
+  ],
+  "tasks": [
+    "task-formalize-parity"
+  ],
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}

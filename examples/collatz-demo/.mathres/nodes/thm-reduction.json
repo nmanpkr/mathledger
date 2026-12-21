@@ -1,0 +1,20 @@
+{
+  "id": "thm-reduction",
+  "type": "theorem",
+  "title": "Reduction to cycles and divergence",
+  "statement": "If [[conj-no-divergence]] and [[conj-no-cycles]] hold, then every $n \\ge 1$ satisfies $T^k(n)=1$ for some $k$.",
+  "hypotheses": [
+    "No positive integer has an unbounded trajectory",
+    "The only positive cycle is $\\{1,2\\}$"
+  ],
+  "math_status": "proved",
+  "review_status": "reviewed",
+  "depends_on": [
+    "def-shortcut-map",
+    "lem-trivial-cycle"
+  ],
+  "area": "dynamics",
+  "proof": "A bounded trajectory of positive integers takes finitely many values, so it is eventually periodic. By hypothesis the periodic part is $\\{1,2\\}$, which contains $1$.",
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}

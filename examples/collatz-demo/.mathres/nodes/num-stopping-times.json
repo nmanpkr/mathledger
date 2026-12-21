@@ -1,0 +1,16 @@
+{
+  "id": "num-stopping-times",
+  "type": "numerical_observation",
+  "title": "All stopping times up to 20000 are finite",
+  "statement": "For $3 \\le n \\le 20000$ the computed stopping time is finite; the largest value found is recorded in [[exp-stopping-times]].",
+  "rigor": "heuristic",
+  "area": "computation",
+  "depends_on": [
+    "def-stopping-time"
+  ],
+  "sources": [
+    "experiments/stopping_times.py"
+  ],
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}

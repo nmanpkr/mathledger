@@ -1,0 +1,12 @@
+{
+  "id": "def-parity-vector",
+  "type": "definition",
+  "title": "Parity vector",
+  "statement": "The parity vector of length $k$ of $n$ is $v_k(n) = (n, T(n), \\dots, T^{k-1}(n)) \\bmod 2 \\in \\{0,1\\}^k$.",
+  "depends_on": [
+    "def-shortcut-map"
+  ],
+  "area": "foundations",
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}

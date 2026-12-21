@@ -1,0 +1,14 @@
+{
+  "id": "cex-mersenne",
+  "type": "counterexample",
+  "title": "Counterexample family 2^K − 1",
+  "statement": "For $n = 2^K - 1$, no iterate $T^j(n)$ with $1 \\le j \\le K$ is below $n$.",
+  "math_status": "proved",
+  "depends_on": [
+    "lem-mersenne-growth"
+  ],
+  "area": "dynamics/divergence",
+  "proof": "[[lem-mersenne-growth]] gives $T^j(n) = 3^j2^{K-j}-1 \\ge 2^K-1$.",
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}

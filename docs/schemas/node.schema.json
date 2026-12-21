@@ -1,0 +1,396 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Node",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "default": ""
+    },
+    "type": {
+      "$ref": "#/$defs/NodeType",
+      "default": "lemma"
+    },
+    "title": {
+      "type": "string",
+      "default": ""
+    },
+    "statement": {
+      "description": "Markdown with LaTeX.",
+      "type": "string",
+      "default": ""
+    },
+    "hypotheses": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "conclusions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "math_status": {
+      "$ref": "#/$defs/MathStatus",
+      "default": "open"
+    },
+    "review_status": {
+      "$ref": "#/$defs/ReviewStatus",
+      "default": "unreviewed"
+    },
+    "workflow_status": {
+      "$ref": "#/$defs/WorkflowStatus",
+      "default": "active"
+    },
+    "depends_on": {
+      "description": "Ids this result's proof needs. ALL are required.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "strategies": {
+      "description": "Alternative proof routes (OR).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Strategy"
+      },
+      "default": []
+    },
+    "proof": {
+      "description": "Inline Markdown proof. Prefer `.mathres/proofs/<id>.md`, which is linked automatically.",
+      "type": "string",
+      "default": ""
+    },
+    "proof_file": {
+      "description": "Project-relative path of a Markdown proof stored elsewhere.",
+      "type": "string",
+      "default": ""
+    },
+    "lean": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/LeanLink"
+      },
+      "default": []
+    },
+    "sources": {
+      "description": "Project-relative source links, optionally `path:line`.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "references": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "area": {
+      "description": "Slash-separated research area, e.g. `analysis/fourier`.",
+      "type": "string",
+      "default": ""
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "tasks": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "failure": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Failure"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "rigor": {
+      "description": "Only meaningful for computational records.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Rigor"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "author": {
+      "type": "string",
+      "default": ""
+    },
+    "provenance": {
+      "type": "string",
+      "default": ""
+    },
+    "confidence": {
+      "type": "string",
+      "default": ""
+    },
+    "review_notes": {
+      "type": "string",
+      "default": ""
+    },
+    "created": {
+      "type": "string",
+      "default": ""
+    },
+    "modified": {
+      "type": "string",
+      "default": ""
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "NodeType": {
+      "type": "string",
+      "enum": [
+        "definition",
+        "axiom",
+        "hypothesis",
+        "conjecture",
+        "lemma",
+        "proposition",
+        "theorem",
+        "corollary",
+        "proof",
+        "proof_strategy",
+        "counterexample",
+        "obstruction",
+        "computational_certificate",
+        "numerical_observation",
+        "open_question",
+        "external_result"
+      ]
+    },
+    "MathStatus": {
+      "description": "What is mathematically known about the record. Says nothing about formalization.",
+      "type": "string",
+      "enum": [
+        "open",
+        "in_progress",
+        "partial",
+        "conditional",
+        "proved",
+        "disproved",
+        "failed_approach",
+        "superseded",
+        "withdrawn"
+      ]
+    },
+    "ReviewStatus": {
+      "type": "string",
+      "enum": [
+        "unreviewed",
+        "in_review",
+        "reviewed",
+        "disputed"
+      ]
+    },
+    "WorkflowStatus": {
+      "type": "string",
+      "enum": [
+        "backlog",
+        "active",
+        "blocked",
+        "done",
+        "archived"
+      ]
+    },
+    "Strategy": {
+      "description": "One alternative way to prove the owning record. Strategies are OR-ed together;\nthe entries of `requires` are AND-ed.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "default": ""
+        },
+        "title": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/StrategyStatus"
+        },
+        "requires": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Requirement"
+          },
+          "default": []
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    },
+    "StrategyStatus": {
+      "type": "string",
+      "enum": [
+        "open",
+        "active",
+        "failed",
+        "abandoned",
+        "complete"
+      ]
+    },
+    "Requirement": {
+      "description": "A requirement inside a strategy: a record id, or a nested AND / OR group.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "all": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Requirement"
+              }
+            }
+          },
+          "required": [
+            "all"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "any": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Requirement"
+              }
+            }
+          },
+          "required": [
+            "any"
+          ]
+        }
+      ]
+    },
+    "LeanLink": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/LeanDecl"
+        }
+      ]
+    },
+    "LeanDecl": {
+      "type": "object",
+      "properties": {
+        "decl": {
+          "description": "Fully qualified declaration name.",
+          "type": "string"
+        },
+        "file": {
+          "description": "Source file relative to the project root. Optional; located by scanning if omitted.",
+          "type": "string"
+        },
+        "correspondence": {
+          "$ref": "#/$defs/Correspondence"
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "decl"
+      ]
+    },
+    "Correspondence": {
+      "description": "Human judgement on whether a Lean declaration says what the informal statement says.",
+      "type": "string",
+      "enum": [
+        "unreviewed",
+        "faithful",
+        "disputed"
+      ]
+    },
+    "Failure": {
+      "description": "Details of a failed approach. Used on `proof_strategy` / `obstruction` records.",
+      "type": "object",
+      "properties": {
+        "target": {
+          "description": "Record the approach was trying to establish. Its status is unaffected by this failure.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/FailureKind"
+        },
+        "assumptions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "point_of_failure": {
+          "type": "string"
+        },
+        "invalid_inference": {
+          "type": "string"
+        },
+        "counterexample": {
+          "description": "Id of a counterexample record.",
+          "type": "string"
+        },
+        "might_work_if": {
+          "type": "string"
+        },
+        "alternatives": {
+          "description": "Ids of alternative approaches.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "FailureKind": {
+      "type": "string",
+      "enum": [
+        "attempt_failed",
+        "impossibility"
+      ]
+    },
+    "Rigor": {
+      "description": "How much a computation proves.",
+      "type": "string",
+      "enum": [
+        "heuristic",
+        "interval_certified",
+        "exact_certified",
+        "formally_verified"
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "type",
+    "title"
+  ]
+}

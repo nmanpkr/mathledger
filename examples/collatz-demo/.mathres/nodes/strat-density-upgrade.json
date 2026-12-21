@@ -1,0 +1,25 @@
+{
+  "id": "strat-density-upgrade",
+  "type": "proof_strategy",
+  "title": "From density one to all integers",
+  "statement": "Use [[ext-terras-density]] to conclude that every integer has finite stopping time.",
+  "math_status": "failed_approach",
+  "area": "dynamics/divergence",
+  "workflow_status": "done",
+  "failure": {
+    "target": "conj-finite-stopping",
+    "kind": "attempt_failed",
+    "assumptions": [
+      "The exceptional set has density $0$"
+    ],
+    "point_of_failure": "Final step",
+    "invalid_inference": "A set of density $0$ was treated as empty.",
+    "counterexample": "cex-density",
+    "might_work_if": "The exceptional set is shown to be closed under an operation that forces positive density when nonempty",
+    "alternatives": [
+      "strat-cycle-equation"
+    ]
+  },
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}

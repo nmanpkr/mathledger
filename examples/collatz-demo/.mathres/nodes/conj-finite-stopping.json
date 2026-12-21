@@ -1,0 +1,12 @@
+{
+  "id": "conj-finite-stopping",
+  "type": "conjecture",
+  "title": "Finite stopping times",
+  "statement": "$\\sigma(n) < \\infty$ for every $n \\ge 3$.",
+  "depends_on": [
+    "def-stopping-time"
+  ],
+  "area": "dynamics/divergence",
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}

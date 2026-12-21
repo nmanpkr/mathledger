@@ -1,0 +1,10 @@
+{
+  "max_length": 16,
+  "parity_vectors_checked": 131070,
+  "cycles": [
+    [
+      1,
+      2
+    ]
+  ]
+}

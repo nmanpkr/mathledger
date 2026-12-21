@@ -1,0 +1,21 @@
+{
+  "id": "lem-even-step",
+  "type": "lemma",
+  "title": "Even step",
+  "statement": "$T(2m) = m$ for all $m \\in \\mathbb{N}$.",
+  "math_status": "proved",
+  "review_status": "reviewed",
+  "depends_on": [
+    "def-shortcut-map"
+  ],
+  "area": "arithmetic/parity",
+  "lean": [
+    {
+      "decl": "CollatzDemo.T_even",
+      "file": "lean/CollatzDemo/Basic.lean"
+    }
+  ],
+  "proof": "Immediate from [[def-shortcut-map]], since $2m$ is even.",
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}

@@ -1,0 +1,10 @@
+{
+  "id": "hyp-gap",
+  "type": "hypothesis",
+  "title": "Polynomial gap between powers of 2 and 3",
+  "statement": "There is $C > 0$ such that $2^k - 3^{o} \\ge 2^k k^{-C}$ whenever $k \\ge 2$, $o\\ge 1$ and $2^k > 3^{o}$.",
+  "area": "dynamics/cycles",
+  "review_notes": "Estimates of this kind follow from the theory of linear forms in logarithms. Kept as an explicit assumption to demonstrate conditional results.",
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}

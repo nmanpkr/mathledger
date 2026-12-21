@@ -1,0 +1,18 @@
+{
+  "id": "task-review-certificate",
+  "title": "Independently review the cycle enumeration",
+  "status": "active",
+  "priority": "high",
+  "records": [
+    "cert-short-cycles"
+  ],
+  "assignee": "researcher",
+  "area": "computation",
+  "milestone": "Certificates",
+  "strategy": "cycle-equation",
+  "acceptance": [
+    "Second implementation agrees",
+    "Argument that the enumeration is exhaustive is written down"
+  ],
+  "created": "2026-01-05T09:00:00Z"
+}

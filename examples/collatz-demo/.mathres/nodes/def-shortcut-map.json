@@ -1,0 +1,18 @@
+{
+  "id": "def-shortcut-map",
+  "type": "definition",
+  "title": "Shortcut Collatz map",
+  "statement": "For $n \\in \\mathbb{N}$ define $$T(n) = \\begin{cases} n/2 & n \\text{ even},\\\\ (3n+1)/2 & n \\text{ odd}.\\end{cases}$$",
+  "area": "foundations",
+  "lean": [
+    {
+      "decl": "CollatzDemo.T",
+      "file": "lean/CollatzDemo/Basic.lean"
+    }
+  ],
+  "references": [
+    "ref-lagarias-1985"
+  ],
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}

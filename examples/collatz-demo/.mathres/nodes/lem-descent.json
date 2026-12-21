@@ -1,0 +1,15 @@
+{
+  "id": "lem-descent",
+  "type": "lemma",
+  "title": "Descent",
+  "statement": "If $\\sigma(n) < \\infty$ for every $n \\ge 3$, then every trajectory reaches $1$.",
+  "math_status": "proved",
+  "depends_on": [
+    "def-stopping-time",
+    "lem-trivial-cycle"
+  ],
+  "area": "dynamics/divergence",
+  "proof": "Strong induction on $n$. For $n\\le 2$ use [[lem-trivial-cycle]]. For $n \\ge 3$ some iterate is smaller than $n$, and the induction hypothesis applies to it.",
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}

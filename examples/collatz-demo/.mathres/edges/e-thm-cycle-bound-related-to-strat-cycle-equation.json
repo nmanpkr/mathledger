@@ -1,0 +1,6 @@
+{
+  "id": "e-thm-cycle-bound-related-to-strat-cycle-equation",
+  "from": "thm-cycle-bound",
+  "kind": "related_to",
+  "to": "strat-cycle-equation"
+}

@@ -1,0 +1,25 @@
+{
+  "id": "strat-uniform-descent",
+  "type": "proof_strategy",
+  "title": "Descent in boundedly many steps",
+  "statement": "Find $K$ such that $\\min_{j \\le K} T^j(n) < n$ for every $n\\ge3$, reducing the conjecture to a finite check modulo $2^K$.",
+  "math_status": "failed_approach",
+  "area": "dynamics/divergence",
+  "workflow_status": "done",
+  "failure": {
+    "target": "conj-finite-stopping",
+    "kind": "impossibility",
+    "assumptions": [
+      "A uniform $K$ exists"
+    ],
+    "point_of_failure": "Existence of $K$",
+    "invalid_inference": "Extrapolated from residues that do descend quickly.",
+    "counterexample": "cex-mersenne",
+    "might_work_if": "$K$ depends on $n$, as in [[conj-log-stopping]]",
+    "alternatives": [
+      "strat-density-upgrade"
+    ]
+  },
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}

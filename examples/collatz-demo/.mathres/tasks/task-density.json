@@ -1,0 +1,16 @@
+{
+  "id": "task-density",
+  "title": "Try to upgrade the density theorem",
+  "status": "abandoned",
+  "records": [
+    "strat-density-upgrade"
+  ],
+  "area": "dynamics/divergence",
+  "results": [
+    "cex-density"
+  ],
+  "progress": [
+    "Abandoned: the final step is invalid."
+  ],
+  "created": "2026-01-05T09:00:00Z"
+}

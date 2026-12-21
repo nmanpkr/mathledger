@@ -1,0 +1,18 @@
+{
+  "id": "lem-trivial-cycle",
+  "type": "lemma",
+  "title": "The trivial cycle",
+  "statement": "$T(1)=2$ and $T(2)=1$, so $\\{1,2\\}$ is a cycle of $T$.",
+  "math_status": "proved",
+  "depends_on": [
+    "lem-even-step",
+    "lem-odd-step"
+  ],
+  "area": "dynamics/cycles",
+  "lean": [
+    "CollatzDemo.trivial_cycle"
+  ],
+  "proof": "Apply [[lem-odd-step]] with $m=0$ and [[lem-even-step]] with $m=1$.",
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}

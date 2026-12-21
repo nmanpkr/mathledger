@@ -1,0 +1,13 @@
+{
+  "id": "lem-mersenne-growth",
+  "type": "lemma",
+  "title": "Numbers of the form 2^k − 1 climb for k steps",
+  "statement": "For $k \\ge 1$ and $0 \\le j \\le k$, $T^j(2^k-1) = 3^j 2^{k-j} - 1$.",
+  "math_status": "proved",
+  "depends_on": [
+    "lem-odd-step"
+  ],
+  "area": "dynamics/divergence",
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}

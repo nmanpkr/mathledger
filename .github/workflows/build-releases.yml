@@ -1,0 +1,67 @@
+name: Build release archives
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x64
+            runner: windows-2022
+            extension: zip
+          - platform: linux-x64
+            runner: ubuntu-22.04
+            extension: tar.gz
+    env:
+      ARCHIVE: mathledger-${{ matrix.platform }}.${{ matrix.extension }}
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev
+
+      - name: Install Rust
+        run: rustup toolchain install 1.95.0 --profile minimal
+
+      - name: Test workspace
+        run: cargo +1.95.0 test --workspace --locked
+
+      - name: Build release binaries
+        run: cargo +1.95.0 build --release --workspace --locked
+
+      - name: Package Windows binaries
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          .\target\release\mathres.exe -p examples/collatz-demo validate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -LiteralPath target/release/mathres.exe,target/release/mathres-studio.exe -DestinationPath $env:ARCHIVE
+
+      - name: Package Linux binaries
+        if: runner.os == 'Linux'
+        run: |
+          ./target/release/mathres -p examples/collatz-demo validate
+          tar -czf "$ARCHIVE" -C target/release mathres mathres-studio
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mathledger-${{ matrix.platform }}
+          path: ${{ env.ARCHIVE }}
+          if-no-files-found: error
+          compression-level: 0

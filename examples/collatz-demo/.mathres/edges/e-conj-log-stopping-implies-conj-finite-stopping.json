@@ -1,0 +1,6 @@
+{
+  "id": "e-conj-log-stopping-implies-conj-finite-stopping",
+  "from": "conj-log-stopping",
+  "kind": "implies",
+  "to": "conj-finite-stopping"
+}

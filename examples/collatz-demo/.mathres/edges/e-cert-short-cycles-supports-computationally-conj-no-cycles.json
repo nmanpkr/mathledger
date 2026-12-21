@@ -1,0 +1,6 @@
+{
+  "id": "e-cert-short-cycles-supports-computationally-conj-no-cycles",
+  "from": "cert-short-cycles",
+  "kind": "supports_computationally",
+  "to": "conj-no-cycles"
+}

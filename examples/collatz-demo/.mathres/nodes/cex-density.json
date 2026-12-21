@@ -1,0 +1,11 @@
+{
+  "id": "cex-density",
+  "type": "counterexample",
+  "title": "Density one does not mean everything",
+  "statement": "$\\mathbb{N} \\setminus \\{2^j : j \\ge 0\\}$ has natural density $1$ but is not $\\mathbb{N}$.",
+  "math_status": "proved",
+  "area": "dynamics/divergence",
+  "proof": "There are at most $1+\\log_2 N$ powers of two up to $N$.",
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}

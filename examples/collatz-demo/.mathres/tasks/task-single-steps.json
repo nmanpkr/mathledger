@@ -1,0 +1,22 @@
+{
+  "id": "task-single-steps",
+  "title": "Prove the single-step lemmas",
+  "status": "completed",
+  "records": [
+    "lem-even-step",
+    "lem-odd-step"
+  ],
+  "results": [
+    "lem-even-step",
+    "lem-odd-step"
+  ],
+  "area": "arithmetic/parity",
+  "milestone": "Formal core",
+  "acceptance": [
+    {
+      "text": "Both lemmas written up",
+      "done": true
+    }
+  ],
+  "created": "2026-01-05T09:00:00Z"
+}

@@ -1,0 +1,17 @@
+{
+  "id": "ext-terras-density",
+  "type": "external_result",
+  "title": "Almost all integers have finite stopping time",
+  "statement": "The set $\\{n : \\sigma(n) < \\infty\\}$ has natural density $1$.",
+  "math_status": "proved",
+  "references": [
+    "ref-terras-1976"
+  ],
+  "depends_on": [
+    "def-stopping-time"
+  ],
+  "area": "dynamics/divergence",
+  "review_notes": "Cited, not re-proved here.",
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}

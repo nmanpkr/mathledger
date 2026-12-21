@@ -1,0 +1,13 @@
+{
+  "id": "strat-cycle-equation",
+  "type": "proof_strategy",
+  "title": "Solve the cycle equation",
+  "statement": "A cycle of length $k$ satisfies $n\\,(2^k - 3^{o}) = c$ by [[prop-affine-formula]]. Bound $n$ and exclude small lengths by exact computation.",
+  "math_status": "in_progress",
+  "area": "dynamics/cycles",
+  "depends_on": [
+    "prop-affine-formula"
+  ],
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}

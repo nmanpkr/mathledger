@@ -1,0 +1,6 @@
+{
+  "id": "e-obs-no-uniform-descent-blocks-strat-uniform-descent",
+  "from": "obs-no-uniform-descent",
+  "kind": "blocks",
+  "to": "strat-uniform-descent"
+}

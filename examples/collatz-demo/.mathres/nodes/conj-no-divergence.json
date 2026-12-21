@@ -1,0 +1,15 @@
+{
+  "id": "conj-no-divergence",
+  "type": "conjecture",
+  "title": "No divergent trajectories",
+  "statement": "For every $n \\ge 1$ the trajectory $(T^k(n))_{k\\ge0}$ is bounded.",
+  "depends_on": [
+    "def-shortcut-map"
+  ],
+  "area": "dynamics/divergence",
+  "tags": [
+    "open-core"
+  ],
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}

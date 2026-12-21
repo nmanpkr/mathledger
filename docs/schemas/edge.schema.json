@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Edge",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "default": ""
+    },
+    "from": {
+      "type": "string",
+      "default": ""
+    },
+    "kind": {
+      "$ref": "#/$defs/EdgeKind",
+      "default": "depends_on"
+    },
+    "to": {
+      "type": "string",
+      "default": ""
+    },
+    "note": {
+      "type": "string",
+      "default": ""
+    },
+    "author": {
+      "type": "string",
+      "default": ""
+    },
+    "created": {
+      "type": "string",
+      "default": ""
+    },
+    "modified": {
+      "type": "string",
+      "default": ""
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "EdgeKind": {
+      "description": "Read as `from KIND to`.",
+      "type": "string",
+      "enum": [
+        "depends_on",
+        "proves",
+        "implies",
+        "requires",
+        "reduces_to",
+        "uses_definition",
+        "generalizes",
+        "specializes",
+        "contradicts",
+        "provides_counterexample",
+        "supports_computationally",
+        "supersedes",
+        "related_to",
+        "blocks"
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "from",
+    "kind",
+    "to"
+  ]
+}

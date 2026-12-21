@@ -1,0 +1,31 @@
+[package]
+name = "mathres-studio"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[[bin]]
+name = "mathres-studio"
+path = "src/main.rs"
+
+[dependencies]
+mathres-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "x11", "wayland", "accesskit"] }
+egui_extras = { version = "0.38" }
+egui_dock = { version = "0.23", features = ["serde"] }
+pulldown-cmark = { version = "0.13", default-features = false }
+ratex-parser = "0.1.16"
+ratex-layout = "0.1.16"
+ratex-render = { version = "0.1.16", features = ["embed-fonts"] }
+ratex-types = "0.1.16"
+ratex-katex-fonts = "0.1.16"
+rfd = "0.18"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+
+[dev-dependencies]
+egui_kittest = { version = "0.38", features = ["eframe", "snapshot", "wgpu"] }
+tempfile = "3"

@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "JournalEntry",
+  "description": "Researcher-authored journal entry. Observed file changes live in `journal/events/*.jsonl`.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "default": ""
+    },
+    "title": {
+      "type": "string",
+      "default": ""
+    },
+    "kind": {
+      "$ref": "#/$defs/JournalKind",
+      "default": "note"
+    },
+    "at": {
+      "type": "string",
+      "default": ""
+    },
+    "author": {
+      "type": "string",
+      "default": ""
+    },
+    "body": {
+      "type": "string",
+      "default": ""
+    },
+    "records": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "modified": {
+      "type": "string",
+      "default": ""
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "JournalKind": {
+      "type": "string",
+      "enum": [
+        "note",
+        "decision",
+        "interpretation"
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "title"
+  ]
+}

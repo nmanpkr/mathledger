@@ -1,0 +1,6 @@
+{
+  "id": "e-prop-affine-formula-supersedes-lem-old-affine",
+  "from": "prop-affine-formula",
+  "kind": "supersedes",
+  "to": "lem-old-affine"
+}

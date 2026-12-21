@@ -1,0 +1,22 @@
+{
+  "id": "cert-short-cycles",
+  "type": "computational_certificate",
+  "title": "No nontrivial cycles of length at most 16",
+  "statement": "The only cycle of $T$ on the positive integers whose length divides some $k \\le 16$ is $\\{1,2\\}$.",
+  "math_status": "partial",
+  "rigor": "exact_certified",
+  "area": "computation",
+  "depends_on": [
+    "prop-affine-formula",
+    "thm-parity-bijection"
+  ],
+  "sources": [
+    "experiments/short_cycles.py:1"
+  ],
+  "review_notes": "Exhaustive exact integer enumeration over all parity vectors. Kept `partial` until the program has been independently reviewed.",
+  "tasks": [
+    "task-review-certificate"
+  ],
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}

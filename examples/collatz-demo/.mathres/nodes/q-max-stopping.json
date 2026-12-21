@@ -1,0 +1,12 @@
+{
+  "id": "q-max-stopping",
+  "type": "open_question",
+  "title": "Growth of the record stopping times",
+  "statement": "How fast does $\\max_{n \\le N} \\sigma(n)$ grow?",
+  "area": "dynamics/divergence",
+  "depends_on": [
+    "def-stopping-time"
+  ],
+  "provenance": "synthetic demonstration data",
+  "created": "2026-01-05T09:00:00Z"
+}
