@@ -9,6 +9,7 @@ use eframe::egui::{self, text::LayoutJob, vec2, Align, Button, Color32, ComboBox
 use mathres_core::validate::split_source;
 use mathres_core::*;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 // --- Small form widgets ---------------------------------------------------------------------------
 
@@ -1086,6 +1087,10 @@ pub fn source(cx: &mut Cx, ui: &mut Ui, rel: &str) {
 
 // --- Inspector ------------------------------------------------------------------------------------------
 
+fn links_theorem(node: &Node, declaration: &str, file: &str) -> bool {
+    node.lean.iter().any(|link| link.decl() == declaration && link.file().is_none_or(|f| f == file))
+}
+
 fn lean_line_inspector(cx: &mut Cx, ui: &mut Ui, file: &str, line: usize) {
     ui.heading("Lean declaration");
     ui.monospace(format!("{file}:{line}"));
@@ -1103,7 +1108,7 @@ fn lean_line_inspector(cx: &mut Cx, ui: &mut Ui, file: &str, line: usize) {
     theme::badge(ui, formal.status.tone(), theme::formal_icon(formal.status), formal.status.label());
     ui.label(&formal.why);
 
-    for node in ix.nodes().filter(|n| n.lean.iter().any(|link| link.decl() == symbol.name && link.file().is_none_or(|f| f == file))) {
+    for node in ix.nodes().filter(|n| links_theorem(n, &symbol.name, file)) {
         if ui.link(&node.title).clicked() {
             cx.acts.push(Act::Select(node.id.clone()));
         }
@@ -1152,6 +1157,31 @@ pub fn evidence(cx: &mut Cx, ui: &mut Ui, e: &Evidence) {
         }
     });
     ui.push_id(&e.id, |ui| {
+        let mut records: BTreeMap<_, _> = cx.s.ix.nodes()
+            .filter(|node| links_theorem(node, &e.declaration, &e.source_file))
+            .map(|node| (node.id.as_str(), (node.title.clone(), false)))
+            .collect();
+        for id in &e.records {
+            if let Some(record) = cx.s.ix.get(id) {
+                records.entry(id.as_str()).or_insert((record.title(), true));
+            }
+        }
+        let mut records: Vec<_> = records.into_iter().collect();
+        records.sort_by(|(_, (a, _)), (_, (b, _))| a.cmp(b));
+        egui::CollapsingHeader::new(format!("Records using this theorem ({})", records.len()))
+            .id_salt("theorem_records")
+            .default_open(true)
+            .show(ui, |ui| {
+                if records.is_empty() {
+                    ui.weak("No record links to this theorem.");
+                }
+                for (id, (title, historical)) in records {
+                    let label = if historical { format!("{title} (linked when checked)") } else { title };
+                    if ui.link(label).on_hover_text(id).clicked() {
+                        cx.acts.push(Act::Open(Tab::Record(id.to_owned())));
+                    }
+                }
+            });
         egui::CollapsingHeader::new(format!("Fingerprint ({} files)", e.fingerprint.len())).show(ui, |ui| {
             for (f, h) in &e.fingerprint {
                 ui.monospace(if h.is_empty() { format!("(absent)  {f}") } else { format!("{}  {f}", &h[..h.len().min(12)]) });

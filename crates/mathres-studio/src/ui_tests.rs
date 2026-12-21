@@ -452,6 +452,39 @@ fn external_edits_appear_and_conflicts_are_not_overwritten() {
 }
 
 #[test]
+fn lean_check_result_links_open_record_tabs() {
+    let temp = tempfile::tempdir().unwrap();
+    copy(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/collatz-demo"), temp.path());
+    let project = Project::open(temp.path()).unwrap();
+    let index = Index::load(&project);
+    let mut second = index.node("lem-even-step").unwrap().clone();
+    second.id = "lem-even-step-alternate".into();
+    second.title = "Alternate even step".into();
+    second.lean = vec![LeanLink::Name("CollatzDemo.T_even".into())];
+    project.save_record(&Record::Node(second), None, &Expect::New).unwrap();
+    let historical = index.node("def-shortcut-map").unwrap();
+    let historical_label = format!("{} (linked when checked)", historical.title);
+    let result = Evidence {
+        id: "ev-even-step".into(),
+        declaration: "CollatzDemo.T_even".into(),
+        source_file: "lean/CollatzDemo/Basic.lean".into(),
+        records: vec!["lem-even-step".into(), historical.id.clone(), "removed-record".into()],
+        ..Default::default()
+    };
+    project.save_record(&Record::Evidence(result), None, &Expect::New).unwrap();
+
+    isolate();
+    let mut h = start(Some(temp.path().to_path_buf()));
+    act(&mut h, Act::Open(Tab::Record("ev-even-step".into())));
+    assert!(h.query_all_by_label("Records using this theorem (3)").next().is_some());
+    assert!(h.query_all_by_label("Even step").next().is_some());
+    assert!(h.query_all_by_label(&historical_label).next().is_some());
+    h.query_all_by_label("Alternate even step").next().unwrap().click();
+    h.run_steps(5);
+    assert!(h.state().session.as_ref().unwrap().records.contains_key("lem-even-step-alternate"));
+}
+
+#[test]
 fn verification_asks_first() {
     let (_t, mut h) = demo();
     act(&mut h, Act::Verify(vec![]));
