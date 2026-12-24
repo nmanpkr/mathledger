@@ -4,11 +4,13 @@
 
 pub mod agent_tasks;
 pub mod application;
+pub mod big_file;
 pub mod bundle;
 pub mod bundle_review;
 mod bundle_zip;
 pub mod context;
 pub mod counterexample;
+pub mod documents;
 pub mod fsx;
 pub mod git;
 pub mod graph;

@@ -169,6 +169,68 @@ enum Cmd {
     Migrate,
     /// Install or refresh the MathRES section in AGENTS.md
     Agents,
+    /// List, add or remove project notation (symbols shown by "Look up notation" and the math picker)
+    Notation {
+        #[command(subcommand)]
+        cmd: NotationCmd,
+    },
+    /// List, mark or unmark project documents and diagrams (shown in the app's Documents and Diagrams views)
+    Doc {
+        #[command(subcommand)]
+        cmd: DocCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum NotationCmd {
+    /// List entries, or those matching a symbol or name
+    List { query: Option<String> },
+    /// Add an entry, or replace the entry with the same name
+    Add {
+        /// Readable name, such as "Escape potential"
+        name: String,
+        /// TeX for the symbol, such as "G(c)"
+        tex: String,
+        /// Other names, comma separated
+        #[arg(long, default_value = "")]
+        aliases: String,
+        /// Record that defines it
+        #[arg(long, default_value = "")]
+        record: String,
+    },
+    /// Remove the entry with this name
+    Remove { name: String },
+}
+
+#[derive(Subcommand)]
+enum DocCmd {
+    /// List documents, or diagrams with --diagrams
+    List {
+        #[arg(long)]
+        diagrams: bool,
+        /// Only files the project has marked
+        #[arg(long)]
+        marked: bool,
+    },
+    /// Mark existing project files as documents, or as diagrams with --diagram. Files are not changed
+    Mark {
+        #[arg(required = true)]
+        paths: Vec<String>,
+        /// Mark images as diagrams instead of documents
+        #[arg(long)]
+        diagram: bool,
+        /// Title shown instead of the file's first heading (one file only)
+        #[arg(long, default_value = "")]
+        title: String,
+        /// One-line description
+        #[arg(long, default_value = "")]
+        note: String,
+        /// Tag; repeat for several
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+    },
+    /// Remove the mark. The file is not changed or deleted
+    Unmark { path: String },
 }
 
 #[derive(Subcommand)]
@@ -559,6 +621,96 @@ fn run(cli: Cli) -> Res<ExitCode> {
             run_cmd(&open_project(&cli.project)?, cmd, j)?;
             ok
         }
+        Cmd::Notation { cmd } => {
+            use mathres_core::notation::{self, Notation};
+            let mut p = open_project(&cli.project)?;
+            let mut items = notation::entries(&p.manifest);
+            match cmd {
+                NotationCmd::List { query } => {
+                    let shown = match &query {
+                        Some(q) => notation::lookup(&p.manifest, q),
+                        None => items,
+                    };
+                    if j {
+                        out(&serde_json::to_string(&shown).map_err(es)?);
+                    } else {
+                        for n in &shown {
+                            out(&format!("{:<32} {:<24} {}{}", n.name, n.tex, n.record, if n.aliases.is_empty() { String::new() } else { format!("  ({})", n.aliases) }));
+                        }
+                    }
+                }
+                NotationCmd::Add { name, tex, aliases, record } => {
+                    if name.trim().is_empty() || tex.trim().is_empty() {
+                        return Err("name and TeX are both required".into());
+                    }
+                    if !record.is_empty() && !mathres_core::index::Index::load(&p).exists(&record) {
+                        return Err(format!("record `{record}` does not exist").into());
+                    }
+                    let replaced = items.iter().any(|n| n.name.eq_ignore_ascii_case(name.trim()));
+                    items.retain(|n| !n.name.eq_ignore_ascii_case(name.trim()));
+                    items.push(Notation { name: name.trim().into(), tex: tex.trim().into(), aliases, record });
+                    let mut m = p.manifest.clone();
+                    notation::set(&mut m, &items);
+                    p.save_manifest(m).map_err(es)?;
+                    out(&if j { json!({"replaced": replaced}).to_string() } else { format!("{} notation `{}`", if replaced { "Replaced" } else { "Added" }, name.trim()) });
+                }
+                NotationCmd::Remove { name } => {
+                    let before = items.len();
+                    items.retain(|n| !n.name.eq_ignore_ascii_case(name.trim()));
+                    let removed = items.len() < before;
+                    if removed {
+                        let mut m = p.manifest.clone();
+                        notation::set(&mut m, &items);
+                        p.save_manifest(m).map_err(es)?;
+                    }
+                    out(&if j { json!({"removed": removed}).to_string() } else if removed { "Removed.".into() } else { "No entry with that name.".into() });
+                }
+            }
+            ok
+        }
+        Cmd::Doc { cmd } => {
+            use mathres_core::{documents, model::DocKind};
+            let mut p = open_project(&cli.project)?;
+            match cmd {
+                DocCmd::List { diagrams, marked } => {
+                    let ix = mathres_core::index::Index::load(&p);
+                    let kind = if diagrams { DocKind::Diagram } else { DocKind::Document };
+                    let items: Vec<_> = documents::list(&p, &ix, kind).into_iter().filter(|i| !marked || i.group == documents::Group::Marked).collect();
+                    if j {
+                        let v: Vec<_> = items
+                            .iter()
+                            .map(|i| json!({"path": i.path, "title": i.title, "note": i.note, "tags": i.tags, "marked": i.group == documents::Group::Marked, "linked_by": i.linked_by, "exists": i.exists}))
+                            .collect();
+                        out(&serde_json::Value::Array(v).to_string());
+                    } else {
+                        for i in &items {
+                            let tag = match i.group { documents::Group::Marked => "marked", documents::Group::Linked => "linked", documents::Group::Other => "" };
+                            out(&format!("{:<7} {}  {}{}", tag, i.path, i.title, if i.exists { "" } else { "  (missing)" }));
+                        }
+                    }
+                }
+                DocCmd::Mark { paths, diagram, title, note, tags } => {
+                    let kind = if diagram { DocKind::Diagram } else { DocKind::Document };
+                    let added = documents::mark(&mut p, &paths, kind, &title, &note, &tags).map_err(es)?;
+                    if j {
+                        out(&json!({"changed": added}).to_string());
+                    } else if added.is_empty() {
+                        out("Already marked; nothing changed.");
+                    } else {
+                        out(&format!("Marked {} as {}: {}", added.len(), if diagram { "diagrams" } else { "documents" }, added.join(", ")));
+                    }
+                }
+                DocCmd::Unmark { path } => {
+                    let was = documents::unmark(&mut p, &path).map_err(es)?;
+                    if j {
+                        out(&json!({"unmarked": was}).to_string());
+                    } else {
+                        out(if was { "Unmarked. The file was not changed." } else { "That file was not marked." });
+                    }
+                }
+            }
+            ok
+        }
         Cmd::Bundle { target, minimum, everything, include, exclude, dry_run, accept_findings } => {
             let p = open_project(&cli.project)?;
             let mut plan = bundle::plan(&p, &Index::load(&p)).map_err(es)?;
@@ -782,10 +934,14 @@ fn project_cmd(c: Ctx, cmd: Cmd, j: bool) -> Res<ExitCode> {
     let ok = Ok(ExitCode::SUCCESS);
     let (p, ix, an) = (&c.p, &c.ix, &c.an);
     match cmd {
-        Cmd::Init { .. } | Cmd::Migrate | Cmd::Schema { .. } | Cmd::Run { .. } | Cmd::Bundle { .. } | Cmd::AgentTask { .. } => unreachable!("handled before loading"),
+        Cmd::Init { .. } | Cmd::Migrate | Cmd::Schema { .. } | Cmd::Run { .. } | Cmd::Bundle { .. } | Cmd::AgentTask { .. } | Cmd::Doc { .. } | Cmd::Notation { .. } => unreachable!("handled before loading"),
         Cmd::Agents => {
-            p.install_agents_section().map_err(es)?;
-            out("AGENTS.md updated");
+            let r = p.install_agents_section().map_err(es)?;
+            out(match r {
+                project::ProtocolRefresh::KeptEdited => "AGENTS.md updated. .mathres/AGENT_PROTOCOL.md was edited, so it was left as it is.",
+                project::ProtocolRefresh::Updated => "AGENTS.md and .mathres/AGENT_PROTOCOL.md updated",
+                project::ProtocolRefresh::Unchanged => "AGENTS.md updated; .mathres/AGENT_PROTOCOL.md is current",
+            });
         }
         Cmd::Validate { quiet } => {
             let mut d = validate::validate(p, ix, an);

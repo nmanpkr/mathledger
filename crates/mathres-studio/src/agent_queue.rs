@@ -59,7 +59,7 @@ pub fn ui(cx: &mut Cx, ui: &mut Ui) {
             }
             if ui.button("Update project AGENTS.md").clicked() {
                 view.feedback = Some(match project.install_agents_section() {
-                    Ok(()) => ("Updated the MathLedger instructions in AGENTS.md.".into(), false),
+                    Ok(r) => (format!("Updated the MathLedger instructions in AGENTS.md.{}", if r == mathres_core::project::ProtocolRefresh::KeptEdited { " .mathres/AGENT_PROTOCOL.md was edited by someone, so it was left as it is." } else { "" }), false),
                     Err(error) => (error.to_string(), true),
                 });
             }

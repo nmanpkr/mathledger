@@ -24,6 +24,13 @@ This repository tracks its mathematics in `.mathres/` as small JSON and Markdown
   Stop only a run you started or were asked to close with `mathres run stop RUN_ID`.
   Use `--outcome`, `--open`, and `--next` to record the result, open issues, and next step.
   Use the CLI for updates so concurrent writers can safely share the run.
+- When you write or find a document worth reading (a write-up, survey, paper or audit), mark it with
+  `mathres doc mark PATH --note "one line"` so it appears in the app's Documents view. Mark a figure
+  or diagram image with `mathres doc mark PATH --diagram --title "..." --tag TOPIC`. Marking never
+  changes the file. `mathres doc list --json` (add `--diagrams`) shows what is listed.
+- If you introduce or keep using a symbol, you may register it so the app can explain it:
+  `mathres notation add "Escape potential" "G(c)" --aliases "Green function" --record def-potential`.
+  Check `mathres notation list` first, and link the defining record when one exists.
 - Leave generated summaries, indexes, layouts, and statistics to MathLedger. Do not edit `.mathres/verification/`,
   `layouts/`, `cache/` or `journal/events/`.
 - Re-read a file right before changing it and preserve fields you do not know.

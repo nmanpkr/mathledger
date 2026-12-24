@@ -430,6 +430,7 @@ pub fn ui(cx: &mut Cx, ui: &mut Ui) {
 
     // Zoom around the pointer.
     if resp.contains_pointer() {
+        crate::app::claim_zoom(ui.ctx());
         let (scroll, pinch, ptr) = ui.input(|i| (i.smooth_scroll_delta.y, i.zoom_delta(), i.pointer.hover_pos()));
         let f = (scroll * 0.0025).exp() * pinch;
         if let Some(p) = ptr.filter(|_| (f - 1.0).abs() > 1e-4) {

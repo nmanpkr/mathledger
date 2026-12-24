@@ -134,12 +134,91 @@ pub struct Renderer<'a> {
     pub click: Option<Click>,
     /// Title lookup for record links; `None` marks a broken link.
     pub title: &'a dyn Fn(&str) -> Option<String>,
+    /// Where local images are looked up; `None` shows image links as links.
+    pub images: Option<&'a ImageBase>,
+}
+
+/// Images in a note: paths are relative to the note's folder and must stay inside the project.
+pub struct ImageBase {
+    pub root: std::path::PathBuf,
+    pub dir: String,
+}
+
+/// A `file://` URI for the image loaders: `file:///C:/dir/f.png` for a drive path, `file://host/share/f.png`
+/// for a network path, `file:///dir/f.png` elsewhere. Drops the `\\?\` prefix of canonical Windows paths.
+pub fn file_uri(path: &std::path::Path) -> String {
+    let p = path.to_string_lossy();
+    if let Some(unc) = p.strip_prefix(r"\\?\UNC\").or_else(|| p.strip_prefix(r"\\")).filter(|r| !r.starts_with("?\\")) {
+        return format!("file://{}", unc.replace('\\', "/"));
+    }
+    let p = p.strip_prefix(r"\\?\").unwrap_or(&p).replace('\\', "/");
+    if p.starts_with('/') { format!("file://{p}") } else { format!("file:///{p}") }
+}
+
+pub const IMAGE_EXTENSIONS: [&str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"];
+
+impl ImageBase {
+    /// The image file for a Markdown target, if it is a local image inside the project.
+    pub fn resolve(&self, target: &str) -> Option<std::path::PathBuf> {
+        if target.contains("://") || target.starts_with("data:") {
+            return None;
+        }
+        let target = target.split(['#', '?']).next()?.replace('\\', "/");
+        let ext = target.rsplit_once('.')?.1.to_ascii_lowercase();
+        if !IMAGE_EXTENSIONS.contains(&ext.as_str()) {
+            return None;
+        }
+        let rel = if let Some(abs) = target.strip_prefix('/') { abs.to_string() } else if self.dir.is_empty() { target.clone() } else { format!("{}/{target}", self.dir) };
+        // Collapse "a/../b" so a note may point at a sibling folder, but never above the project root.
+        let mut parts: Vec<&str> = vec![];
+        for c in rel.split('/') {
+            match c {
+                "" | "." => {}
+                ".." => {
+                    parts.pop()?;
+                }
+                c => parts.push(c),
+            }
+        }
+        let file = mathres_core::fsx::resolve(&self.root, &parts.join("/")).ok()?;
+        file.is_file().then_some(file)
+    }
 }
 
 impl Renderer<'_> {
     pub fn show(&mut self, ui: &mut Ui, src: &str) {
         let doc = self.cache.parse(src);
         self.blocks(ui, &doc);
+    }
+
+    /// Draw a paragraph made only of image links as images. False if it is anything else.
+    fn image(&mut self, ui: &mut Ui, inl: &[Inline]) -> bool {
+        let Some(base) = self.images else { return false };
+        let mut files = vec![];
+        for i in inl {
+            match i {
+                Inline::Link { target, wiki: false, text } => match base.resolve(target) {
+                    Some(f) => files.push((f, text.clone())),
+                    None => return false,
+                },
+                Inline::Break => {}
+                Inline::Text(t, _) if t.trim().is_empty() => {}
+                _ => return false,
+            }
+        }
+        if files.is_empty() {
+            return false;
+        }
+        for (f, alt) in files {
+            let uri = file_uri(&f);
+            let w = ui.available_width().min(900.0);
+            let r = ui.add(egui::Image::new(uri).max_width(w).fit_to_original_size(1.0).max_width(w).corner_radius(3));
+            if !alt.is_empty() && alt != f.to_string_lossy() {
+                r.on_hover_text(&alt);
+            }
+            ui.add_space(4.0);
+        }
+        true
     }
 
     fn blocks(&mut self, ui: &mut Ui, v: &[Block]) {
@@ -150,6 +229,7 @@ impl Renderer<'_> {
 
     fn block(&mut self, ui: &mut Ui, b: &Block) {
         match b {
+            Block::Para(i) if self.image(ui, i) => {}
             Block::Para(i) => self.flow(ui, i, self.size, false),
             Block::Heading(l, i) => {
                 let s = self.size * [1.5, 1.28, 1.12, 1.0][(*l as usize - 1).min(3)];

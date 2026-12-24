@@ -40,6 +40,21 @@ pub fn hash_file(p: &Path) -> Option<String> {
 }
 
 /// UTC timestamp with a fixed width so that string order is chronological order.
+/// A short description of how long ago an RFC 3339 time was, such as "3 days ago".
+pub fn ago(t: &str) -> String {
+    let Ok(then) = chrono::DateTime::parse_from_rfc3339(t) else { return String::new() };
+    let secs = (chrono::Utc::now() - then.with_timezone(&chrono::Utc)).num_seconds().max(0);
+    let (n, unit) = match secs {
+        0..60 => return "just now".into(),
+        60..3600 => (secs / 60, "minute"),
+        3600..86400 => (secs / 3600, "hour"),
+        86400..2_592_000 => (secs / 86400, "day"),
+        2_592_000..31_536_000 => (secs / 2_592_000, "month"),
+        _ => (secs / 31_536_000, "year"),
+    };
+    format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
+}
+
 pub fn now() -> String {
     chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
 }

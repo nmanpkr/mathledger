@@ -2,6 +2,16 @@ pub fn is_web(url: &str) -> bool {
     (url.starts_with("https://") || url.starts_with("http://")) && !url.chars().any(char::is_control)
 }
 
+/// Open a project PDF or HTML file in its default viewer. Other file types are refused, so a
+/// listed file can never be run as a program.
+pub fn open_file(path: &std::path::Path) -> Result<(), String> {
+    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if !matches!(ext.as_str(), "pdf" | "html") || !path.is_file() {
+        return Err("Only PDF and HTML files open in an external viewer.".into());
+    }
+    launch(&path.to_string_lossy())
+}
+
 pub fn open(url: &str) -> Result<(), String> {
     if !is_web(url) {
         return Err("Expected an HTTP or HTTPS link.".into());

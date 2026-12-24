@@ -822,13 +822,28 @@ fn journal_form(cx: &mut Cx, ui: &mut Ui, j: &mut JournalEntry) {
     comma(ui, "Tags", &mut j.tags);
 }
 
+/// A node's proof text, read once per project change instead of every frame. `None` if missing or over the load limit.
+fn proof_cached(cx: &Cx, ui: &Ui, n: &Node) -> Option<std::sync::Arc<str>> {
+    let key = egui::Id::unique(("proof-text", n.id.as_str()));
+    let stamp = (cx.s.ix.revision, cx.s.ix.proof_path(n));
+    if let Some((s, t)) = ui.data(|d| d.get_temp::<((u64, Option<String>), Option<std::sync::Arc<str>>)>(key)) {
+        if s == stamp {
+            return t;
+        }
+    }
+    let t: Option<std::sync::Arc<str>> = cx.s.ix.proof_text(&cx.s.p, n).map(Into::into);
+    ui.data_mut(|d| d.insert_temp(key, (stamp, t.clone())));
+    t
+}
+
 /// Rendered view of a record, used next to the form and in the inspector.
 fn preview(cx: &mut Cx, ui: &mut Ui, r: &Record) {
     let md = |t: &str| t.trim().is_empty();
     match r {
         Record::Node(n) => {
             node_view(cx, ui, n, 16.0);
-            if let Some(t) = cx.s.ix.proof_path(n).and_then(|p| cx.s.docs.get(&p).map(|d| d.draft.clone())).or_else(|| cx.s.ix.proof_text(&cx.s.p, n)) {
+            let draft = cx.s.ix.proof_path(n).and_then(|p| cx.s.docs.get(&p).map(|d| std::sync::Arc::<str>::from(d.draft.as_str())));
+            if let Some(t) = draft.or_else(|| proof_cached(cx, ui, n)) {
                 ui.separator();
                 cx.math(ui, &t, 15.0);
             } else if !md(&n.proof) {
@@ -879,6 +894,14 @@ fn node_view(cx: &mut Cx, ui: &mut Ui, n: &Node, size: f32) {
 // --- Document editor --------------------------------------------------------------------------------
 
 pub fn document(cx: &mut Cx, ui: &mut Ui, rel: &str) {
+    if !cx.s.docs.contains_key(rel) && too_large_to_edit(cx.s, rel) {
+        ui.label(format!("{rel} is large, so it opens in the streamed view instead of being loaded whole."));
+        ui.weak("Select a line there and choose Edit lines. Only the lines you edit are loaded, and saving streams the rest of the file.");
+        if ui.button("View streamed").clicked() {
+            cx.acts.push(Act::Source(rel.into(), None));
+        }
+        return;
+    }
     if let Err(e) = cx.s.edit_doc(rel) {
         ui.colored_label(theme::color(Tone::Red), e);
         return;
@@ -954,7 +977,7 @@ pub fn document(cx: &mut Cx, ui: &mut Ui, rel: &str) {
         },
         |ui| {
             let title = |id: &str| session.ix.get(id).map(|record| record.title());
-            let mut renderer = crate::mathview::Renderer { cache: cx.math, size: 16.0, click: None, title: &title };
+            let mut renderer = crate::mathview::Renderer { cache: cx.math, size: 16.0, click: None, title: &title, images: None };
             renderer.show(ui, &shown);
             if let Some(click) = renderer.click {
                 cx.acts.push(Act::Click(click));
@@ -1009,9 +1032,320 @@ struct Loaded {
     text: Res<std::sync::Arc<String>>,
 }
 
+thread_local! {
+    /// Per-file choice made in a tab: true streams, false loads whole. Absent follows the project setting.
+    static STREAM_CHOICE: std::cell::RefCell<BTreeMap<String, bool>> = Default::default();
+}
+
+fn file_len(cx: &Cx, rel: &str) -> Option<u64> {
+    cx.s.ix.sources.get(rel).map(|s| s.len).or_else(|| fsx::resolve(&cx.s.p.root, rel).ok().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()))
+}
+
+/// Whether `rel` is shown by streaming instead of being loaded whole.
+pub fn streams(cx: &Cx, rel: &str) -> bool {
+    let prefs = &cx.s.p.manifest.preferences;
+    let Some(len) = file_len(cx, rel) else { return false };
+    if len > fsx::MAX_TEXT_BYTES {
+        return true;
+    }
+    STREAM_CHOICE.with(|c| c.borrow().get(rel).copied()).unwrap_or_else(|| prefs.large_files.streams(len, prefs.large_file_mb))
+}
+
+fn set_stream_choice(rel: &str, on: bool) {
+    STREAM_CHOICE.with(|c| c.borrow_mut().insert(rel.into(), on));
+}
+
+/// Large files open read-only unless streaming is off, or the tab chose "Load whole".
+/// Small files stay editable in every mode.
+pub fn too_large_to_edit(s: &crate::session::Session, rel: &str) -> bool {
+    let prefs = &s.p.manifest.preferences;
+    let len = fsx::resolve(&s.p.root, rel).ok().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len());
+    let chose_whole = STREAM_CHOICE.with(|c| c.borrow().get(rel) == Some(&false));
+    len.is_some_and(|len| {
+        len > fsx::MAX_TEXT_BYTES || (!chose_whole && prefs.large_files != big_file::StreamMode::Off && big_file::StreamMode::Auto.streams(len, prefs.large_file_mb))
+    })
+}
+
+#[derive(Clone)]
+struct Streamed {
+    stamp: String,
+    file: Res<std::sync::Arc<big_file::BigFile>>,
+}
+
+#[derive(Clone, Default)]
+struct StreamFind {
+    query: String,
+    goto: String,
+    /// Result of the search running in the background: None while it runs.
+    result: Option<std::sync::Arc<std::sync::Mutex<Option<Res<Option<usize>>>>>>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    message: String,
+}
+
+/// Unsaved line edits in a streamed file, kept while the app runs.
+#[derive(Clone, Default)]
+struct StreamEdit {
+    edits: big_file::Edits,
+    /// Lines being edited: first line, how many, and the text in the box.
+    open: Option<(usize, usize, String)>,
+    size: usize,
+}
+
+fn streamed_source(cx: &mut Cx, ui: &mut Ui, rel: &str, stamp: String) {
+    let key = egui::Id::unique(("stream", rel));
+    let cached: Option<Streamed> = ui.data(|d| d.get_temp(key));
+    let st = cached.filter(|c| c.stamp == stamp).unwrap_or_else(|| {
+        let file = fsx::resolve(&cx.s.p.root, rel).map_err(|e| e.to_string()).and_then(|p| big_file::BigFile::open(&p).map_err(|e| e.to_string()));
+        let st = Streamed { stamp: stamp.clone(), file };
+        ui.data_mut(|d| d.insert_temp(key, st.clone()));
+        st
+    });
+    let f = match &st.file {
+        Ok(f) => f.clone(),
+        Err(e) => {
+            ui.colored_label(theme::color(Tone::Red), format!("{rel}: {e}"));
+            return;
+        }
+    };
+    if let Some(e) = f.error() {
+        ui.colored_label(theme::color(Tone::Red), format!("{rel}: {e}"));
+        return;
+    }
+    let lines = f.lines();
+    let mark_key = key.with("mark");
+    let find_key = key.with("find");
+    let mut find: StreamFind = ui.data(|d| d.get_temp(find_key)).unwrap_or_default();
+    let mut mark: usize = ui.data(|d| d.get_temp(mark_key)).unwrap_or(0);
+    let mut goto = cx.v.goto_line.take_if(|g| g.0 == rel).map(|g| g.1);
+    let auto = STREAM_CHOICE.with(|c| !c.borrow().contains_key(rel));
+    let edit_key = egui::Id::unique(("stream-edit", rel));
+    let mut ed: StreamEdit = ui.data(|d| d.get_temp(edit_key)).unwrap_or_default();
+    if ed.size == 0 {
+        ed.size = 1;
+    }
+    let mut reopen = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.monospace(rel);
+        theme::badge(ui, Tone::Gray, "⇣", if auto { "streaming (auto)" } else { "streaming" }).on_hover_text("Read-only. Only the visible lines are read from disk.");
+        ui.weak(format!("{:.1} MB, {} lines", f.len as f64 / 1048576.0, lines));
+        if f.len <= fsx::MAX_TEXT_BYTES {
+            if ui.button("Load whole").on_hover_text("Turn streaming off for this file: load it into memory, so it can be edited. Slow for very large files.").clicked() {
+                set_stream_choice(rel, false);
+            }
+        } else {
+            ui.add_enabled(false, Button::new("Load whole")).on_disabled_hover_text("Files over 32 MB are always streamed.");
+        }
+        if !f.done() {
+            ui.add(egui::ProgressBar::new(f.progress()).desired_width(140.0).text("indexing lines"));
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        let start = mark.max(1) - 1;
+        if ui.add_enabled(mark > 0 && ed.open.is_none() && f.done(), Button::new("Edit lines")).on_hover_text("Edit the selected line and the ones after it. Double-click a line to start. Only these lines are loaded.").clicked() {
+            open_block(&f, &mut ed, start, &mut find.message);
+        }
+        ui.add(egui::DragValue::new(&mut ed.size).range(1..=500).suffix(" lines"));
+        if !ed.edits.is_empty() {
+            ui.label(RichText::new(format!("● {} line{} changed", ed.edits.len(), if ed.edits.len() == 1 { "" } else { "s" })).color(theme::color(Tone::Yellow)));
+            if ui.button("Save").on_hover_text("Writes a new copy of the file with your changes, streaming the rest.").clicked() {
+                match f.save(&ed.edits) {
+                    Ok(()) => {
+                        cx.s.toast(format!("Saved {rel}"), false);
+                        ed = StreamEdit { size: ed.size, ..Default::default() };
+                        reopen = true;
+                    }
+                    Err(e) => cx.s.toast(format!("{rel}: {e}"), true),
+                }
+            }
+            if ui.button("Discard").clicked() {
+                ed = StreamEdit { size: ed.size, ..Default::default() };
+            }
+        }
+    });
+    if let Some((first, count, mut text)) = ed.open.take() {
+        let mut keep = true;
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.label(format!("Lines {}–{}. Add lines with Enter; delete all the text to remove them.", first + 1, first + count));
+            ui.add(TextEdit::multiline(&mut text).code_editor().desired_width(f32::INFINITY).desired_rows(count.clamp(2, 16)));
+            ui.horizontal(|ui| {
+                if ui.button("Apply").clicked() {
+                    let new: Vec<String> = if text.is_empty() { vec![] } else { text.split('\n').map(|l| l.trim_end_matches('\r').to_string()).collect() };
+                    let original: Vec<String> = f.read_lines(first..first + count).map(|v| v.into_iter().map(|x| x.0).collect()).unwrap_or_default();
+                    for k in first..first + count {
+                        ed.edits.remove(&k);
+                    }
+                    if new != original {
+                        ed.edits.insert(first, new);
+                        for k in first + 1..first + count {
+                            ed.edits.insert(k, vec![]);
+                        }
+                    }
+                    keep = false;
+                } else if ui.button("Cancel").clicked() {
+                    keep = false;
+                }
+            });
+        });
+        if keep {
+            ed.open = Some((first, count, text));
+        }
+    }
+    ui.horizontal_wrapped(|ui| {
+        let g = ui.add(TextEdit::singleline(&mut find.goto).hint_text("line").desired_width(70.0));
+        if (ui.button("Go to line").clicked() || (g.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))) && !find.goto.is_empty() {
+            match find.goto.trim().parse::<usize>() {
+                Ok(n) if n >= 1 && n <= lines => goto = Some(n),
+                _ => find.message = format!("Enter a line between 1 and {lines}."),
+            }
+        }
+        ui.separator();
+        let find_label = ui.label("Find");
+        let q = ui.add(TextEdit::singleline(&mut find.query).hint_text("text in this file").desired_width(180.0)).labelled_by(find_label.id);
+        let enter = q.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        let running = find.result.as_ref().is_some_and(|r| r.lock().unwrap().is_none());
+        let ctx = ui.ctx().clone();
+        let start = |back: bool, find: &mut StreamFind| {
+            let (file, query, from) = (f.clone(), find.query.clone(), mark.saturating_sub(1));
+            let slot = std::sync::Arc::new(std::sync::Mutex::new(None));
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let (out, flag, ctx) = (slot.clone(), stop.clone(), ctx.clone());
+            std::thread::spawn(move || {
+                let r = file.find(&query, from, back, &flag).map_err(|e| e.to_string());
+                *out.lock().unwrap() = Some(r);
+                ctx.request_repaint();
+            });
+            find.result = Some(slot);
+            find.stop = stop;
+            find.message = "Searching…".into();
+        };
+        if running {
+            ui.spinner();
+            if ui.button("Stop").clicked() {
+                find.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        } else if !find.query.is_empty() {
+            if ui.button("Next").clicked() || enter {
+                start(false, &mut find);
+            }
+            if ui.button("Previous").clicked() {
+                start(true, &mut find);
+            }
+        }
+        if let Some(r) = find.result.clone() {
+            if let Some(done) = r.lock().unwrap().take() {
+                find.result = None;
+                find.message = match done {
+                    Ok(Some(l)) => {
+                        goto = Some(l + 1);
+                        String::new()
+                    }
+                    Ok(None) if find.stop.load(std::sync::atomic::Ordering::Relaxed) => "Stopped.".into(),
+                    Ok(None) => "No match.".into(),
+                    Err(e) => e,
+                };
+            }
+        }
+        if !find.message.is_empty() {
+            ui.weak(&find.message);
+        }
+    });
+    ui.separator();
+    if let Some(g) = goto {
+        mark = g;
+    }
+    ui.data_mut(|d| {
+        d.insert_temp(mark_key, mark);
+        d.insert_temp(find_key, find.clone());
+    });
+    let lang = if rel.ends_with(".lean") { Lang::Lean } else { Lang::Other };
+    if let (Some(g), Lang::Lean) = (goto, lang) {
+        cx.acts.push(Act::InspectLeanLine(rel.into(), g));
+    }
+    let h = 17.0;
+    let mut sa = ScrollArea::both().auto_shrink(false);
+    if let Some(g) = goto {
+        sa = sa.vertical_scroll_offset((g.saturating_sub(8)) as f32 * h);
+    }
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let gutter = (lines.max(1).ilog10() as f32 + 1.0) * 7.5 + 14.0;
+    sa.show_rows(ui, h, lines, |ui, r| {
+        let first = r.start;
+        let rows = match f.read_lines(r) {
+            Ok(rows) => rows,
+            Err(e) => {
+                ui.colored_label(theme::color(Tone::Red), e.to_string());
+                return;
+            }
+        };
+        for (k, (text, cut)) in rows.iter().enumerate() {
+            let i = first + k;
+            let size = vec2(ui.available_width().max(text.chars().count().min(4000) as f32 * 8.5 + gutter + 120.0), h);
+            let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, i + 1 == mark, format!("Line {}", i + 1)));
+            if response.clicked() {
+                ui.data_mut(|d| d.insert_temp(mark_key, i + 1));
+                if matches!(lang, Lang::Lean) {
+                    cx.acts.push(Act::InspectLeanLine(rel.into(), i + 1));
+                }
+            }
+            if response.double_clicked() && ed.open.is_none() && f.done() {
+                open_block(&f, &mut ed, i, &mut find.message);
+            }
+            if i + 1 == mark {
+                ui.painter().rect_filled(rect, 0.0, Color32::from_rgb(0x2c, 0x3a, 0x4f));
+            }
+            let changed = ed.edits.get(&i);
+            let number_color = if changed.is_some() { theme::color(Tone::Yellow) } else { theme::DIM };
+            ui.painter().text(rect.left_top() + vec2(gutter - 12.0, 0.0), egui::Align2::RIGHT_TOP, format!("{}", i + 1), FontId::monospace(12.0), number_color);
+            let shown: String = match changed {
+                Some(v) if v.is_empty() => "(deleted)".into(),
+                Some(v) if v.len() > 1 => format!("{}   (+{} lines)", v[0], v.len() - 1),
+                Some(v) => v[0].clone(),
+                None => text.clone(),
+            };
+            let text = &shown;
+            let g = ui.fonts_mut(|fo| fo.layout_job(highlight(text, lang, 13.0)));
+            let end = g.rect.width();
+            ui.painter().galley(rect.left_top() + vec2(gutter, 0.0), g, theme::TEXT);
+            if *cut {
+                ui.painter().text(rect.left_top() + vec2(gutter + end + 8.0, 0.0), egui::Align2::LEFT_TOP, "… line cut", FontId::proportional(12.0), theme::DIM);
+            }
+        }
+    });
+    ui.data_mut(|d| {
+        d.insert_temp(edit_key, ed);
+        d.insert_temp(find_key, find);
+        if reopen {
+            d.remove::<Streamed>(key);
+        }
+    });
+}
+
+/// Load lines `start..start+size` (or what remains) into the edit box, with earlier edits applied.
+fn open_block(f: &big_file::BigFile, ed: &mut StreamEdit, start: usize, message: &mut String) {
+    let count = ed.size.min(f.lines().saturating_sub(start)).max(1);
+    match f.read_lines(start..start + count) {
+        Ok(rows) if rows.iter().any(|r| r.1) => *message = format!("A line here is longer than {} KB, which is too long to edit in the app.", big_file::MAX_LINE_BYTES / 1024),
+        Ok(rows) => {
+            let lines: Vec<String> = rows.into_iter().enumerate().flat_map(|(k, (t, _))| ed.edits.get(&(start + k)).cloned().unwrap_or_else(|| vec![t])).collect();
+            ed.open = Some((start, count, lines.join("\n")));
+        }
+        Err(e) => *message = e.to_string(),
+    }
+}
+
 pub fn source(cx: &mut Cx, ui: &mut Ui, rel: &str) {
     let key = egui::Id::unique(("src", rel));
     let stamp = cx.s.ix.sources.get(rel).map(|s| format!("{}{}", s.modified, s.len)).unwrap_or_default();
+    if mathres_core::documents::is_image(rel) {
+        crate::docs_view::image_tab(cx, ui, rel);
+        return;
+    }
+    if streams(cx, rel) {
+        streamed_source(cx, ui, rel, stamp);
+        return;
+    }
     let cached: Option<Loaded> = ui.data(|d| d.get_temp(key));
     let l = cached.filter(|c| c.stamp == stamp).unwrap_or_else(|| {
         let l = Loaded { stamp, text: cx.s.read(rel).map(std::sync::Arc::new) };
@@ -1030,6 +1364,9 @@ pub fn source(cx: &mut Cx, ui: &mut Ui, rel: &str) {
         if ui.button("Edit").on_hover_text("Open in the text editor").clicked() {
             cx.acts.push(Act::Open(Tab::Doc(rel.into())));
         }
+        if ui.button("Stream").on_hover_text("Turn streaming on for this file: read only the visible lines, read-only.").clicked() {
+            set_stream_choice(rel, true);
+        }
         if let Some(sy) = cx.s.ix.sources.get(rel).and_then(|s| s.symbols.clone()).filter(|s| !s.is_empty()) {
             ComboBox::from_id_salt("decl").selected_text(format!("{} declarations", sy.len())).width(260.0).show_ui(ui, |ui| {
                 for s in sy {
@@ -1047,7 +1384,23 @@ pub fn source(cx: &mut Cx, ui: &mut Ui, rel: &str) {
         return;
     }
     let lang = if rel.ends_with(".lean") { Lang::Lean } else { Lang::Other };
-    let lines: Vec<&str> = text.lines().collect();
+    let starts_key = key.with(("starts", l.stamp.as_str()));
+    let starts: std::sync::Arc<Vec<usize>> = ui.data(|d| d.get_temp(starts_key)).unwrap_or_else(|| {
+        let mut v = vec![0];
+        v.extend(text.match_indices('\n').map(|(i, _)| i + 1));
+        if v.last() == Some(&text.len()) && v.len() > 1 {
+            v.pop();
+        }
+        let v = std::sync::Arc::new(v);
+        ui.data_mut(|d| d.insert_temp(starts_key, v.clone()));
+        v
+    });
+    let line = |i: usize| -> &str {
+        let a = starts[i];
+        let b = starts.get(i + 1).copied().unwrap_or(text.len());
+        text[a..b].trim_end_matches(['\n', '\r'])
+    };
+    let count = if text.is_empty() { 0 } else { starts.len() };
     let h = 17.0;
     let goto = cx.v.goto_line.take_if(|g| g.0 == rel).map(|g| g.1);
     let mark_key = key.with("mark");
@@ -1063,9 +1416,9 @@ pub fn source(cx: &mut Cx, ui: &mut Ui, rel: &str) {
         sa = sa.vertical_scroll_offset((g.saturating_sub(8)) as f32 * h);
     }
     ui.spacing_mut().item_spacing.y = 0.0;
-    sa.show_rows(ui, h, lines.len(), |ui, r| {
+    sa.show_rows(ui, h, count, |ui, r| {
         for i in r {
-            let size = vec2(ui.available_width().max(lines[i].chars().count() as f32 * 8.5 + 60.0), h);
+            let size = vec2(ui.available_width().max(line(i).chars().count() as f32 * 8.5 + 60.0), h);
             let lean = matches!(lang, Lang::Lean);
             let (rect, response) = ui.allocate_exact_size(size, if lean { egui::Sense::click() } else { egui::Sense::hover() });
             if lean {
@@ -1079,7 +1432,7 @@ pub fn source(cx: &mut Cx, ui: &mut Ui, rel: &str) {
                 ui.painter().rect_filled(rect, 0.0, Color32::from_rgb(0x2c, 0x3a, 0x4f));
             }
             ui.painter().text(rect.left_top() + vec2(38.0, 0.0), egui::Align2::RIGHT_TOP, format!("{}", i + 1), FontId::monospace(12.0), theme::DIM);
-            let g = ui.fonts_mut(|f| f.layout_job(highlight(lines[i], lang, 13.0)));
+            let g = ui.fonts_mut(|f| f.layout_job(highlight(line(i), lang, 13.0)));
             ui.painter().galley(rect.left_top() + vec2(50.0, 0.0), g, theme::TEXT);
         }
     });
@@ -1360,14 +1713,20 @@ pub fn inspector(cx: &mut Cx, ui: &mut Ui) {
                 cx.acts.push(Act::Verify(vec![id.clone()]));
             }
         }
-        if let Some(t) = ix.proof_text(&cx.s.p, n) {
+        if ix.proof_path(n).is_some() || !n.proof.trim().is_empty() {
+            // Read only while open, and at most once per change of the project.
             egui::CollapsingHeader::new(RichText::new("Proof").strong()).default_open(false).show(ui, |ui| {
                 if let Some(p) = ix.proof_path(n) {
                     if ui.link(&p).clicked() {
-                        cx.acts.push(Act::Open(Tab::Doc(p.clone())));
+                        cx.acts.push(Act::Source(p.clone(), None));
                     }
                 }
-                cx.math(ui, &t, 14.0);
+                match proof_cached(cx, ui, n) {
+                    Some(t) => cx.math(ui, &t, 14.0),
+                    None => {
+                        ui.weak("The proof file is missing or too large to load here. Open it to read it.");
+                    }
+                }
             });
         }
         if !n.sources.is_empty() {

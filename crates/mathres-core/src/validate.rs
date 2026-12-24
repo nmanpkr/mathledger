@@ -40,6 +40,12 @@ pub fn validate(p: &Project, ix: &Index, an: &Analysis) -> Vec<Diagnostic> {
     if ix.sources.len() > crate::index::MANY_SOURCES {
         add(Info, "many_sources", "", format!("{} source files are watched, which slows opening; list only the relevant folders in `source_dirs` (Project settings)", ix.sources.len()));
     }
+    for d in &p.manifest.documents {
+        let found = crate::fsx::resolve(&p.root, &d.path).is_ok_and(|f| f.is_file());
+        if !found {
+            add(Warning, "missing_document", "", format!("`{}` is marked as a {} in {} but does not exist", d.path, if d.kind.is_document() { "document" } else { "diagram" }, p.manifest_file));
+        }
+    }
     for (id, files) in ix.duplicates() {
         let v: Vec<_> = files.iter().map(String::as_str).collect();
         add(Error, "duplicate_id", id, format!("id `{id}` is used by {} files: {}; only the first is active", v.len(), v.join(", ")));

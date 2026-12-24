@@ -2,6 +2,7 @@
 
 use crate::fsx::{self, atomic_write, io, Error, Expect, Result};
 use crate::model::*;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -80,6 +81,7 @@ impl Project {
             source_dirs: vec![".".into()],
             lean,
             preferences: Preferences::default(),
+            documents: vec![],
             extra: Default::default(),
         };
         let text = pretty(&manifest);
@@ -90,7 +92,7 @@ impl Project {
             Err(e) => Err(e),
         };
         put(".mathres/.gitignore", "cache/\ntrash/\n.tmp-*\n")?;
-        put(".mathres/AGENT_PROTOCOL.md", crate::AGENT_PROTOCOL)?;
+        put(".mathres/AGENT_PROTOCOL.md", &protocol_text())?;
         let agents = if put("AGENTS.md", &format!("# Agent instructions\n\n{}", agents_section()))? {
             AgentsFile::Created
         } else {
@@ -184,7 +186,41 @@ impl Project {
 
     /// Add or refresh the delimited MathRES section of AGENTS.md. Call only with user consent.
     /// Text outside the markers is preserved byte for byte.
-    pub fn install_agents_section(&self) -> Result<()> {
+    /// Install or refresh the MathLedger section of `AGENTS.md`, and refresh `.mathres/AGENT_PROTOCOL.md`
+    /// while it is unedited. Returns what happened to the protocol file.
+    pub fn install_agents_section(&self) -> Result<ProtocolRefresh> {
+        self.install_agents_md()?;
+        self.refresh_protocol()
+    }
+
+    /// Write the current protocol unless someone edited the file. The file records the hash of the text
+    /// written, so an edit is recognised. A file from before that record existed is replaced, and the old
+    /// version is kept in the project's backups.
+    pub fn refresh_protocol(&self) -> Result<ProtocolRefresh> {
+        let path = self.meta().join("AGENT_PROTOCOL.md");
+        let want = protocol_text();
+        let old = match fs::read(&path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                atomic_write(&path, want.as_bytes(), &Expect::New, None)?;
+                return Ok(ProtocolRefresh::Updated);
+            }
+            Err(e) => return Err(io(&path)(e)),
+        };
+        let text = String::from_utf8_lossy(&old);
+        if text == want {
+            return Ok(ProtocolRefresh::Unchanged);
+        }
+        if let Some((recorded, body)) = split_protocol(&text) {
+            if fsx::hash(body.as_bytes()) != recorded {
+                return Ok(ProtocolRefresh::KeptEdited);
+            }
+        }
+        atomic_write(&path, want.as_bytes(), &Expect::Hash(fsx::hash(&old)), Some(&self.backups()))?;
+        Ok(ProtocolRefresh::Updated)
+    }
+
+    fn install_agents_md(&self) -> Result<()> {
         let path = self.root.join("AGENTS.md");
         let (old, expect) = match fs::read(&path) {
             Ok(b) => {
@@ -307,6 +343,30 @@ fn pretty(m: &Manifest) -> String {
     serde_json::to_string_pretty(m).expect("manifest serializes") + "\n"
 }
 
+/// What `install_agents_section` did with `.mathres/AGENT_PROTOCOL.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProtocolRefresh {
+    Unchanged,
+    Updated,
+    /// Someone edited it, so it was left alone.
+    KeptEdited,
+}
+
+const PROTOCOL_MARK: &str = "<!-- Written by MathLedger; `mathres agents` refreshes it while unedited. sha256:";
+
+/// The protocol as written to projects: a first line recording the hash of the rest.
+pub fn protocol_text() -> String {
+    let body = crate::AGENT_PROTOCOL;
+    format!("{PROTOCOL_MARK}{} -->\n{body}", fsx::hash(body.as_bytes()))
+}
+
+/// The recorded hash and the text after the first line, if the file has the record.
+fn split_protocol(text: &str) -> Option<(&str, &str)> {
+    let (first, body) = text.split_once('\n')?;
+    let hash = first.strip_prefix(PROTOCOL_MARK)?.strip_suffix(" -->")?.trim_end_matches('\r');
+    Some((hash, body))
+}
+
 pub fn agents_section() -> String {
     format!("{AGENT_BEGIN}\n{}\n{AGENT_END}\n", crate::AGENTS_SNIPPET.trim())
 }
@@ -327,4 +387,59 @@ pub fn remember(root: &Path) {
     if let Err(e) = atomic_write(&fsx::config_dir().join("recent.json"), &b, &Expect::Any, None) {
         tracing::warn!("could not store recent projects: {e}");
     }
+    let mut info = recent_info();
+    info.entry(key(root)).or_default().opened = fsx::now();
+    save_recent_info(&info);
+}
+
+/// Per-user display details of a recent project, kept outside the project so opening never writes to it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RecentInfo {
+    /// When it was last opened, as an RFC 3339 time.
+    pub opened: String,
+    /// A glyph chosen for its card; empty for the default.
+    pub icon: String,
+}
+
+fn key(root: &Path) -> String {
+    root.to_string_lossy().into_owned()
+}
+
+pub fn recent_info() -> std::collections::BTreeMap<String, RecentInfo> {
+    fs::read(fsx::config_dir().join("recent-info.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn save_recent_info(info: &std::collections::BTreeMap<String, RecentInfo>) {
+    let b = serde_json::to_vec_pretty(info).unwrap_or_default();
+    if let Err(e) = atomic_write(&fsx::config_dir().join("recent-info.json"), &b, &Expect::Any, None) {
+        tracing::warn!("could not store recent project details: {e}");
+    }
+}
+
+pub fn set_recent_icon(root: &Path, icon: &str) {
+    let mut info = recent_info();
+    info.entry(key(root)).or_default().icon = icon.to_string();
+    save_recent_info(&info);
+}
+
+/// Remove a project from the recent list. The project itself is not touched.
+pub fn forget(root: &Path) {
+    let mut r = recent();
+    r.retain(|p| p != root);
+    let b = serde_json::to_vec_pretty(&r).unwrap_or_default();
+    if let Err(e) = atomic_write(&fsx::config_dir().join("recent.json"), &b, &Expect::Any, None) {
+        tracing::warn!("could not store recent projects: {e}");
+    }
+    let mut info = recent_info();
+    info.remove(&key(root));
+    save_recent_info(&info);
+}
+
+/// Title of the project at `root`, read from its manifest without opening it.
+pub fn peek_title(root: &Path) -> Option<String> {
+    let m = find_manifest(root)?;
+    let b = fs::read(m).ok()?;
+    let v: Value = serde_json::from_slice(&b).ok()?;
+    v.get("title").and_then(Value::as_str).map(String::from)
 }

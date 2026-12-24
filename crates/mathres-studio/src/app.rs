@@ -20,6 +20,8 @@ pub enum Tab {
     Dashboard,
     Graph,
     Library,
+    Documents,
+    Diagrams,
     Proofs,
     Tasks,
     Obligations,
@@ -50,6 +52,8 @@ impl Tab {
         (Tab::Dashboard, "◫", "Dashboard"),
         (Tab::Graph, "⚯", "Graph"),
         (Tab::Library, "∑", "Library"),
+        (Tab::Documents, "▤", "Documents"),
+        (Tab::Diagrams, "◰", "Diagrams"),
         (Tab::Proofs, "¶", "Proofs"),
         (Tab::Tasks, "☑", "Tasks"),
         (Tab::Obligations, "○", "Obligations"),
@@ -118,9 +122,38 @@ pub struct Cx<'a> {
 impl Cx<'_> {
     /// Render mathematical Markdown and forward link clicks.
     pub fn math(&mut self, ui: &mut Ui, src: &str, size: f32) {
+        // Everything rendered is laid out every frame, so very long text shows its beginning only.
+        const LIMIT: usize = 256 * 1024;
+        if src.len() > LIMIT {
+            let mut cut = LIMIT;
+            while !src.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            let cut = src[..cut].rfind("\n\n").filter(|&c| c > LIMIT / 2).unwrap_or(cut);
+            self.math(ui, &src[..cut], size);
+            ui.separator();
+            ui.weak(format!(
+                "Showing the first {} KB of {:.1} MB. Open the file to read all of it: long files stream, so they stay fast.",
+                cut / 1024,
+                src.len() as f64 / 1048576.0
+            ));
+            return;
+        }
         let ix = self.s.ix.clone();
         let title = |id: &str| ix.get(id).map(|r| r.title());
-        let mut r = Renderer { cache: self.math, size, click: None, title: &title };
+        let mut r = Renderer { cache: self.math, size, click: None, title: &title, images: None };
+        r.show(ui, src);
+        if let Some(c) = r.click {
+            self.acts.push(Act::Click(c));
+        }
+    }
+    /// Render a project note: like `math`, with images resolved inside the project relative to `rel`.
+    pub fn note(&mut self, ui: &mut Ui, rel: &str, src: &str, size: f32) {
+        let ix = self.s.ix.clone();
+        let title = |id: &str| ix.get(id).map(|r| r.title());
+        let dir = rel.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default();
+        let base = crate::mathview::ImageBase { root: self.s.p.root.clone(), dir };
+        let mut r = Renderer { cache: self.math, size, click: None, title: &title, images: Some(&base) };
         r.show(ui, src);
         if let Some(c) = r.click {
             self.acts.push(Act::Click(c));
@@ -176,6 +209,8 @@ struct Palette {
 pub struct App {
     pub(crate) session: Option<Session>,
     dock: DockState<Tab>,
+    /// Tabs in the order they were last viewed, most recent last; closing a tab returns to the previous one.
+    tab_history: Vec<Tab>,
     pub(crate) v: views::Views,
     math: MathCache,
     acts: Vec<Act>,
@@ -214,9 +249,12 @@ fn load_dock(name: &str) -> Option<DockState<Tab>> {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, start: Option<PathBuf>) -> App {
         theme::install(&cc.egui_ctx);
+        // Local images in rendered notes. Only project files are passed to the loaders; nothing is fetched from the network.
+        egui_extras::install_image_loaders(&cc.egui_ctx);
         let mut a = App {
             session: None,
             dock: default_dock(),
+            tab_history: Vec::new(),
             v: Default::default(),
             math: Default::default(),
             acts: vec![],
@@ -301,6 +339,38 @@ impl App {
             }
         }
         self.dock.push_to_focused_leaf(t);
+        // New tabs go at the end of the bar: scroll it there so the tab and its close button are visible.
+        if let Some(n) = self.dock.focused_leaf() {
+            if let Ok(leaf) = self.dock.leaf_mut(n) {
+                leaf.scroll = -1.0e7;
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn active_tab(&mut self) -> Option<Tab> {
+        self.dock.find_active_focused().map(|(_, t)| t.clone())
+    }
+
+    /// Remember the viewed tab, and after a tab closes, return to the one viewed before it.
+    fn track_tabs(&mut self) {
+        let closed = self.tab_history.last().is_some_and(|t| self.dock.find_tab(t).is_none());
+        self.tab_history.retain(|t| self.dock.find_tab(t).is_some());
+        if closed {
+            if let Some(prev) = self.tab_history.last().cloned() {
+                self.show_tab(prev);
+            }
+        }
+        if let Some((_, t)) = self.dock.find_active_focused() {
+            let t = t.clone();
+            if self.tab_history.last() != Some(&t) {
+                self.tab_history.retain(|x| x != &t);
+                self.tab_history.push(t);
+                if self.tab_history.len() > 100 {
+                    self.tab_history.remove(0);
+                }
+            }
+        }
     }
 
     #[cfg(test)]
@@ -322,6 +392,8 @@ impl App {
                             s.select(&id.clone());
                             self.v.lean_line = None;
                         }
+                        // The tab explains why and offers the streamed view instead of loading the file.
+                        Tab::Doc(rel) if editor::too_large_to_edit(s, rel) => {}
                         Tab::Doc(rel) => {
                             if let Err(e) = s.edit_doc(rel) {
                                 s.toast(format!("{rel}: {e}"), true);
@@ -541,6 +613,11 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.math.begin_frame();
+        // Ctrl + mouse wheel zooms the interface (Ctrl + plus/minus/0 are handled by egui).
+        let (ctrl, delta) = ctx.input(|i| (i.modifiers.command, i.zoom_delta()));
+        if ctrl && (delta - 1.0).abs() > 1e-4 && !zoom_claimed(&ctx) {
+            set_zoom(&ctx, ctx.zoom_factor() * delta);
+        }
         if let Some(s) = &mut self.session {
             s.poll();
         }
@@ -595,6 +672,8 @@ impl egui_dock::TabViewer for Viewer<'_> {
         ui.push_id(format!("{t:?}"), |ui| match t {
             Tab::Graph => graph_view::ui(cx, ui),
             Tab::Library => padded(ui, |ui| views::library(cx, ui)),
+            Tab::Documents => padded(ui, |ui| crate::docs_view::documents(cx, ui)),
+            Tab::Diagrams => padded(ui, |ui| crate::docs_view::diagrams(cx, ui)),
             Tab::Tasks => padded(ui, |ui| views::tasks(cx, ui)),
             Tab::Diagnostics => padded(ui, |ui| views::diagnostics(cx, ui)),
             Tab::Console => padded(ui, |ui| views::console(cx, ui)),
@@ -681,6 +760,24 @@ impl egui_dock::TabViewer for Viewer<'_> {
     }
 }
 
+/// Called by views that zoom their own content (images, the graph) while the pointer is over them,
+/// so Ctrl + wheel zooms that content instead of the whole interface.
+pub fn claim_zoom(ctx: &egui::Context) {
+    let n = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("zoom-claimed"), n));
+}
+
+fn zoom_claimed(ctx: &egui::Context) -> bool {
+    let n = ctx.cumulative_frame_nr();
+    ctx.data(|d| d.get_temp::<u64>(egui::Id::unique("zoom-claimed"))).is_some_and(|f| f + 1 >= n)
+}
+
+/// Interface zoom, kept within a usable range.
+fn set_zoom(ctx: &egui::Context, z: f32) {
+    let z = (z * 100.0).round() / 100.0;
+    ctx.set_zoom_factor(z.clamp(0.5, 3.0));
+}
+
 pub fn padded<R>(ui: &mut Ui, f: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 8)).show(ui, f).inner
 }
@@ -702,6 +799,7 @@ impl App {
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG)).show(ui, |ui| {
             DockArea::new(&mut self.dock).style(style).show_leaf_collapse_buttons(false).show_leaf_close_all_buttons(false).show_inside(ui, &mut v);
         });
+        self.track_tabs();
     }
 
     fn menu(&mut self, ui: &mut Ui) {
@@ -756,6 +854,20 @@ impl App {
                 }
             });
             ui.menu_button("View", |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Zoom");
+                    let z = ui.ctx().zoom_factor();
+                    if ui.button("−").on_hover_text("Zoom out (Ctrl + minus, or Ctrl + wheel)").clicked() {
+                        set_zoom(ui.ctx(), z / 1.1);
+                    }
+                    if ui.button(format!("{:.0}%", z * 100.0)).on_hover_text("Reset to 100% (Ctrl + 0)").clicked() {
+                        set_zoom(ui.ctx(), 1.0);
+                    }
+                    if ui.button("+").on_hover_text("Zoom in (Ctrl + plus, or Ctrl + wheel)").clicked() {
+                        set_zoom(ui.ctx(), z * 1.1);
+                    }
+                });
+                ui.separator();
                 for (t, i, _) in Tab::MAIN {
                     if ui.button(format!("{i}  {}", t.title())).clicked() {
                         self.show_tab(t.clone());
@@ -824,14 +936,14 @@ impl App {
             let count = |v| s.d.diagnostics.iter().filter(|d| d.severity == v).count();
             let (e, w) = (count(Severity::Error), count(Severity::Warning));
             let c = if e > 0 { theme::color(Tone::Red) } else if w > 0 { theme::color(Tone::Yellow) } else { theme::DIM };
-            let r = ui.add(egui::Label::new(small(format!("✖ {e} errors  ⚠ {w} warnings")).color(c)).sense(Sense::click()));
+            let r = ui.add(egui::Label::new(small(format!("✖ {e} errors  ⚠ {w} warnings")).color(c)).selectable(false).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand);
             if r.clicked() {
                 open = Some(Tab::Diagnostics);
             }
             ui.label(small(format!("{} records · {} edges · {} tasks", s.d.stats.records, s.d.stats.edges, s.d.stats.tasks.values().sum::<usize>())).color(theme::DIM));
             if let Some(p) = &s.verify.running {
                 ui.spinner();
-                let r = ui.add(egui::Label::new(small(format!("Verifying {} ({} queued)", p.source_file, s.verify.queue.len()))).sense(Sense::click()));
+                let r = ui.add(egui::Label::new(small(format!("Verifying {} ({} queued)", p.source_file, s.verify.queue.len()))).selectable(false).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand);
                 if r.clicked() {
                     open = Some(Tab::Verification);
                 }
@@ -1077,13 +1189,13 @@ impl App {
     fn welcome(&mut self, ui: &mut Ui) {
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG)).show(ui, |ui| {
             ui.vertical_centered(|ui| {
-                ui.set_max_width(620.0);
-                ui.add_space(ui.available_height() * 0.14);
+                ui.set_max_width(620.0f32.max(ui.available_width().min(1180.0)));
+                ui.add_space(ui.available_height() * 0.12);
                 ui.label(RichText::new("MathLedger").family(theme::serif()).size(38.0).color(Color32::WHITE));
                 ui.weak("Records, proofs, dependencies and verification for mathematical research. Local files only.");
                 ui.add_space(24.0);
                 ui.horizontal(|ui| {
-                    ui.add_space(150.0);
+                    ui.add_space(((ui.available_width() - 308.0) / 2.0).max(0.0));
                     if ui.add_sized([150.0, 32.0], Button::new("New project…")).clicked() {
                         self.dialog = Some(Dialog::NewProject { dir: String::new(), title: String::new(), desc: String::new() });
                     }
@@ -1097,15 +1209,111 @@ impl App {
                 }
                 ui.add_space(26.0);
                 if !self.recent.is_empty() {
-                    ui.label(RichText::new("Recent projects").strong());
-                    for p in self.recent.clone() {
-                        if ui.add(Button::new(p.display().to_string()).frame(false)).clicked() {
-                            self.open(&p, ui.ctx());
-                        }
-                    }
+                    self.recent_cards(ui);
                 }
             });
         });
+    }
+
+    /// The most recent projects as cards, the rest as links.
+    fn recent_cards(&mut self, ui: &mut Ui) {
+        const CARDS: usize = 6;
+        const ICONS: [&str; 32] = [
+            "∑", "∫", "∂", "∇", "∞", "π", "ℂ", "ℝ", "ℕ", "ℤ", "ℚ", "ℵ", "λ", "ζ", "Δ", "Ω", "φ", "∮", "⊕", "⊗", "√", "∀", "∃", "⊢", "≅",
+            "∈", "◇", "△", "□", "○", "✶", "⋈",
+        ];
+        let info = project::recent_info();
+        ui.label(RichText::new("Recent projects").strong());
+        ui.add_space(6.0);
+        let mut open = None;
+        let mut forget = None;
+        let mut icon_for = None;
+        let shown = self.recent.len().min(CARDS);
+        // Cards are 194 px wide with 10 px gaps; centre as many as fit on a row.
+        let per_row = (((ui.available_width() + 10.0) / 204.0).floor() as usize).clamp(1, shown.max(1));
+        let row_width = per_row as f32 * 204.0 - 10.0;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
+            let indent = ((ui.available_width() - row_width) / 2.0).max(0.0);
+            ui.add_space(indent);
+            for (n, p) in self.recent.iter().take(CARDS).enumerate() {
+                if n > 0 && n % per_row == 0 {
+                    ui.end_row();
+                    ui.add_space(indent);
+                }
+                let meta = info.get(&p.to_string_lossy().into_owned()).cloned().unwrap_or_default();
+                let found = project::find_manifest(p).is_some();
+                let title = project::peek_title(p).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| p.file_name().unwrap_or_default().to_string_lossy().into_owned());
+                let glyph = if meta.icon.is_empty() {
+                    let h = title.bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
+                    ICONS[h % ICONS.len()].to_string()
+                } else {
+                    meta.icon.clone()
+                };
+                let frame = egui::Frame::new().fill(theme::PANEL).stroke(egui::Stroke::new(1.0, Color32::from_gray(60))).corner_radius(6).inner_margin(12);
+                let r = frame
+                    .show(ui, |ui| {
+                        ui.set_width(170.0);
+                        ui.set_height(118.0);
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new(&glyph).family(theme::serif()).size(30.0).color(if found { theme::ACCENT } else { theme::DIM }));
+                            ui.add(egui::Label::new(RichText::new(&title).strong().color(if found { Color32::WHITE } else { theme::DIM })).truncate());
+                            ui.add(egui::Label::new(RichText::new(p.display().to_string()).size(11.0).color(theme::DIM)).truncate());
+                            let when = if !found { "not found".to_string() } else if meta.opened.is_empty() { String::new() } else { format!("opened {}", fsx::ago(&meta.opened)) };
+                            ui.label(RichText::new(when).size(11.0).color(theme::DIM));
+                        });
+                    })
+                    .response
+                    .interact(egui::Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(format!("{}\nRight-click to change the icon or remove it from this list.", p.display()));
+                r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Open {title}")));
+                if r.clicked() && found {
+                    open = Some(p.clone());
+                }
+                r.context_menu(|ui| {
+                    ui.label("Icon");
+                    egui::Grid::new(("icons", p)).spacing([2.0, 2.0]).show(ui, |ui| {
+                        for (i, g) in ICONS.iter().enumerate() {
+                            if ui.selectable_label(glyph == *g, RichText::new(*g).size(18.0).family(theme::serif())).clicked() {
+                                icon_for = Some((p.clone(), g.to_string()));
+                                ui.close();
+                            }
+                            if i % 8 == 7 {
+                                ui.end_row();
+                            }
+                        }
+                    });
+                    if !meta.icon.is_empty() && ui.button("Default icon").clicked() {
+                        icon_for = Some((p.clone(), String::new()));
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui.button("Remove from recent").on_hover_text("The project files are not touched.").clicked() {
+                        forget = Some(p.clone());
+                        ui.close();
+                    }
+                });
+            }
+        });
+        if self.recent.len() > CARDS {
+            ui.add_space(8.0);
+            for p in self.recent.iter().skip(CARDS) {
+                if ui.add(Button::new(p.display().to_string()).frame(false)).clicked() {
+                    open = Some(p.clone());
+                }
+            }
+        }
+        if let Some((p, g)) = icon_for {
+            project::set_recent_icon(&p, &g);
+        }
+        if let Some(p) = forget {
+            project::forget(&p);
+            self.recent = project::recent();
+        }
+        if let Some(p) = open {
+            self.open(&p, ui.ctx());
+        }
     }
 
     fn pick(&mut self, ctx: &egui::Context) {
@@ -1317,7 +1525,7 @@ impl App {
                     for item in &items {
                         ui.separator();
                         ui.strong(&item.name);
-                        let mut renderer = Renderer { cache: &mut self.math, size: 16.0, click: None, title: &|_| None };
+                        let mut renderer = Renderer { cache: &mut self.math, size: 16.0, click: None, title: &|_| None, images: None };
                         renderer.show(ui, &format!("$$\n{}\n$$", item.tex));
                         ui.monospace(&item.tex);
                         if session.ix.exists(&item.record) && ui.link(format!("Open definition · {}", item.record)).clicked() {
@@ -1381,7 +1589,7 @@ impl App {
                 match buttons(ui, "Update AGENTS.md", true) {
                     Some(true) => {
                         match s.p.install_agents_section() {
-                            Ok(()) => s.toast("AGENTS.md updated", false),
+                            Ok(r) => s.toast(if r == project::ProtocolRefresh::KeptEdited { "AGENTS.md updated. .mathres/AGENT_PROTOCOL.md was edited, so it was kept." } else { "AGENTS.md and the agent protocol updated" }, false),
                             Err(e) => s.toast(e.to_string(), true),
                         }
                         false
@@ -1579,6 +1787,22 @@ impl App {
                         ui.weak("0 turns autosave off");
                     });
                     ui.checkbox(&mut p.record_events, "Log observed file changes in the journal");
+                    ui.horizontal(|ui| {
+                        egui::ComboBox::from_label("Large files").selected_text(p.large_files.label()).show_ui(ui, |ui| {
+                            for m in mathres_core::big_file::StreamMode::ALL {
+                                ui.selectable_value(&mut p.large_files, m, m.label());
+                            }
+                        });
+                        ui.add_enabled(
+                            p.large_files == mathres_core::big_file::StreamMode::Auto,
+                            egui::DragValue::new(&mut p.large_file_mb).range(1..=4096).prefix("over ").suffix(" MB"),
+                        );
+                    });
+                    ui.weak(match p.large_files {
+                        mathres_core::big_file::StreamMode::Auto => "Larger files are streamed read-only: only the visible lines are read from disk. Each file tab can switch with Stream or Load whole.",
+                        mathres_core::big_file::StreamMode::Always => "Every source file is streamed when viewed. Files above the size limit open read-only.",
+                        mathres_core::big_file::StreamMode::Off => "Files up to 32 MB are loaded whole. Larger files are still streamed, because they cannot be loaded.",
+                    });
                     egui::ComboBox::from_label("Tab shown on opening").selected_text(&p.default_tab).show_ui(ui, |ui| {
                         for (_, _, n) in Tab::MAIN {
                             ui.selectable_value(&mut p.default_tab, n.to_lowercase(), *n);

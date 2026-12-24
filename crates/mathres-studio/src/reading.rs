@@ -77,7 +77,33 @@ fn byte(text: &str, character: usize) -> usize {
     text.char_indices().nth(character).map_or(text.len(), |(at, _)| at)
 }
 
+/// Notes small enough to render; larger ones show their text.
+const RENDER_LIMIT: usize = 2 * 1024 * 1024;
+
 pub fn show(cx: &mut Cx, ui: &mut Ui, rel: &str, stamp: String, text: &str) {
+    let lower = rel.to_ascii_lowercase();
+    let renderable = (lower.ends_with(".md") || lower.ends_with(".markdown")) && text.len() <= RENDER_LIMIT;
+    let mode_id = ui.make_persistent_id(("reader-mode", rel));
+    let mut rendered: bool = ui.data_mut(|d| *d.get_persisted_mut_or(mode_id, true));
+    if renderable {
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut rendered, true, "Rendered").on_hover_text("Formatted text with math and images");
+            ui.selectable_value(&mut rendered, false, "Text").on_hover_text("The file as written, with record names highlighted");
+        });
+        ui.data_mut(|d| d.insert_persisted(mode_id, rendered));
+        // A jump to a line needs line positions, which only the text view has.
+        if rendered && cx.v.goto_line.as_ref().is_some_and(|g| g.0 == rel) {
+            rendered = false;
+            ui.data_mut(|d| d.insert_persisted(mode_id, false));
+        }
+        if rendered {
+            egui::ScrollArea::vertical().id_salt(("rendered", rel)).auto_shrink(false).show(ui, |ui| {
+                ui.set_max_width(ui.available_width().min(980.0));
+                cx.note(ui, rel, text, 15.0);
+            });
+            return;
+        }
+    }
     let id = ui.make_persistent_id(("reader", rel));
     let stamps = (stamp, cx.s.ix.revision, cx.s.p.manifest_hash.clone());
     let cached = ui.data(|data| data.get_temp::<MatchCache>(id));

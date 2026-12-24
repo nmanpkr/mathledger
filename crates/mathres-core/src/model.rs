@@ -991,6 +991,10 @@ pub struct Preferences {
     /// Dashboard section keys to hide.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub dashboard_hidden: Vec<String>,
+    /// When large files are read by streaming instead of being loaded whole.
+    pub large_files: crate::big_file::StreamMode,
+    /// Size in MiB above which automatic mode streams a file.
+    pub large_file_mb: u32,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -1000,6 +1004,8 @@ impl Default for Preferences {
             default_tab: "dashboard".into(),
             default_graph_view: "main".into(),
             dashboard_hidden: vec![],
+            large_files: Default::default(),
+            large_file_mb: 8,
         }
     }
 }
@@ -1020,6 +1026,40 @@ pub struct Manifest {
     pub lean: Option<LeanConfig>,
     #[serde(default)]
     pub preferences: Preferences,
+    /// Files marked as documents or diagrams, listed first in the Documents and Diagrams views.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub documents: Vec<DocumentEntry>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+/// A file marked as a project document. The file itself is never copied or changed.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct DocumentEntry {
+    /// Project-relative path.
+    pub path: String,
+    /// Shown instead of the file's first heading.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    /// `document` (the default) or `diagram`.
+    #[serde(skip_serializing_if = "DocKind::is_document")]
+    pub kind: DocKind,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DocKind {
+    #[default]
+    Document,
+    Diagram,
+}
+impl DocKind {
+    pub fn is_document(&self) -> bool {
+        *self == DocKind::Document
+    }
 }

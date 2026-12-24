@@ -127,6 +127,30 @@ Use Tab to move through template fields. Define notation in
 In a prose reading tab, select text and right-click **Find related to selection**. Search can
 also start from a rendered paragraph or equation. Results show shared terms from project records
 and text files. Click a highlighted project name to inspect it.
+Markdown notes open **Rendered**, with math, tables and images; choose **Text** to see the file as
+written. Images use `![caption](path)` relative to the note and must be inside the project.
+
+**Documents** in the left bar lists the files the project has marked, then files linked from records,
+and on request every other note. **Diagrams** shows marked images as thumbnails, then images used in
+notes and records. Mark a file with ☆, or choose **+ Add documents…** / **+ Add diagrams…** to pick files;
+a file from outside the project is copied into `docs/` or `docs/diagrams/` first, never overwriting
+anything. Agents mark files with `mathres doc mark PATH` (add `--diagram` for an image). Marks are kept
+in `documents` in `project.mathres`; marking never changes the file.
+
+The launch screen shows your six most recent projects as cards with their title and when you last
+opened them. Right-click a card to choose its icon or remove it from the list. Icons and dates are
+stored per user, not in the project.
+
+Large files open in a streamed, read-only view that reads only the visible lines, so files with
+millions of lines stay responsive. It has **Go to line** and a **Find** that searches the file on
+disk in the background. **Project settings → Large files** chooses **Automatic** (stream files over
+the size set there, 8 MB by default), **Always**, or **Off**. Each tab can switch with **Stream** or
+**Load whole**. Files over 32 MB are always streamed. To change a streamed file, select a line, set how many lines to
+include, and choose **Edit lines** (or double-click a line). Changed lines are marked until you choose
+**Save**, which writes a new copy of the file by streaming everything else, so memory use stays small
+at any size. Saving refuses if the file changed on disk meanwhile. The new file is written next to the old one
+and swapped in only when complete, so a failed save leaves the original intact; no backup copy is
+kept, so use Git to undo. Lines over 16 KB cannot be edited in the app.
 Right-click a rendered formula or selected passage and choose **Look up notation** to see
 matching project symbols and open their linked definitions.
 In an editor, **Paste Lean notation** converts common Lean symbols to editable TeX and

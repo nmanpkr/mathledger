@@ -167,9 +167,28 @@ strings or `{"at", "by", "note"}`.
 The current research objective is `objectives[]` in `project.mathres`:
 `{"title": "...", "record": "thm-main"}`.
 
+## Documents and diagrams
+
+`documents[]` in `project.mathres` lists files shown first in the Documents and Diagrams views:
+`{"path": "docs/survey.md", "title": "...", "note": "...", "kind": "document" | "diagram", "tags": []}`.
+Use `mathres doc mark PATH [--diagram] [--title T] [--note N] [--tag X]` and `mathres doc unmark PATH`
+rather than editing the list by hand. Paths must be existing files inside the project; diagrams must be
+images (png, jpg, gif, webp, bmp, svg). Files linked from records and images embedded in notes with
+`![caption](path)` are listed automatically, so mark only what deserves to be found first.
+
+## Notation
+
+`x_notation[]` in `project.mathres` holds the project's symbols:
+`{"name": "Escape potential", "tex": "G(c)", "aliases": "Green function, potential", "record": "def-potential"}`.
+The app uses them for **Look up notation** and the math picker. Add, replace and remove entries with
+`mathres notation add NAME TEX [--aliases A] [--record ID]`, `mathres notation remove NAME` and
+`mathres notation list [QUERY]` instead of editing the file. A symbol may mean different things in
+different notes, so give the defining record and keep names specific.
+
 ## Text
 
-Markdown with `$inline$` and `$$display$$` LaTeX. Link records with `[[lem-tail-bound]]` or
+Markdown with `$inline$` and `$$display$$` LaTeX. Images in notes use `![caption](relative/path.png)`
+and render in the app when the file is inside the project. Link records with `[[lem-tail-bound]]` or
 `[[lem-tail-bound|the tail bound]]`. In JSON, escape backslashes (`\\frac`).
 
 ## Useful commands

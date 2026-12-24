@@ -49,7 +49,16 @@
         "autosave_seconds": 3,
         "record_events": true,
         "default_tab": "dashboard",
-        "default_graph_view": "main"
+        "default_graph_view": "main",
+        "large_files": "auto",
+        "large_file_mb": 8
+      }
+    },
+    "documents": {
+      "description": "Files marked as documents or diagrams, listed first in the Documents and Diagrams views.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/DocumentEntry"
       }
     }
   },
@@ -126,8 +135,75 @@
           "items": {
             "type": "string"
           }
+        },
+        "large_files": {
+          "description": "When large files are read by streaming instead of being loaded whole.",
+          "$ref": "#/$defs/StreamMode",
+          "default": "auto"
+        },
+        "large_file_mb": {
+          "description": "Size in MiB above which automatic mode streams a file.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "default": 8
         }
       }
+    },
+    "StreamMode": {
+      "description": "When the application streams a file instead of loading it into memory.",
+      "oneOf": [
+        {
+          "description": "Stream files larger than the threshold, and every file over the load limit.",
+          "type": "string",
+          "const": "auto"
+        },
+        {
+          "description": "Stream every source file opened for reading.",
+          "type": "string",
+          "const": "always"
+        },
+        {
+          "description": "Never stream by default. Files over the load limit are still streamed, because they cannot be loaded.",
+          "type": "string",
+          "const": "off"
+        }
+      ]
+    },
+    "DocumentEntry": {
+      "description": "A file marked as a project document. The file itself is never copied or changed.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "Project-relative path.",
+          "type": "string",
+          "default": ""
+        },
+        "title": {
+          "description": "Shown instead of the file's first heading.",
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "kind": {
+          "description": "`document` (the default) or `diagram`.",
+          "$ref": "#/$defs/DocKind"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "DocKind": {
+      "type": "string",
+      "enum": [
+        "document",
+        "diagram"
+      ]
     }
   }
 }

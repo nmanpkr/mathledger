@@ -101,6 +101,22 @@ fn init_creates_structure_and_never_touches_existing_files() {
     fs::write(&agents, prefix).unwrap();
     p.install_agents_section().unwrap();
     assert_eq!(fs::read_to_string(&agents).unwrap(), format!("{prefix}{}", project::agents_section()));
+
+    // The protocol is refreshed while unedited, kept once edited, and replaced (with a backup) if it predates the record.
+    let protocol = d.path().join(".mathres/AGENT_PROTOCOL.md");
+    assert_eq!(fs::read_to_string(&protocol).unwrap(), project::protocol_text());
+    assert_eq!(p.install_agents_section().unwrap(), project::ProtocolRefresh::Unchanged);
+    let current = project::protocol_text();
+    let (first, body) = current.split_once('\n').unwrap();
+    fs::write(&protocol, format!("{first}\n{}", body.replace("## Notation", "## Notation (old)"))).unwrap();
+    fs::write(&protocol, fs::read_to_string(&protocol).unwrap().replacen(&first[first.len() - 70..], &format!("{} -->", mathres_core::fsx::hash(body.replace("## Notation", "## Notation (old)").as_bytes())), 1)).unwrap();
+    assert_eq!(p.install_agents_section().unwrap(), project::ProtocolRefresh::Updated, "an older, unedited version is refreshed");
+    fs::write(&protocol, project::protocol_text() + "\nMy own rule.\n").unwrap();
+    assert_eq!(p.install_agents_section().unwrap(), project::ProtocolRefresh::KeptEdited);
+    assert!(fs::read_to_string(&protocol).unwrap().ends_with("My own rule.\n"));
+    fs::write(&protocol, "# Protocol from an earlier version\n").unwrap();
+    assert_eq!(p.install_agents_section().unwrap(), project::ProtocolRefresh::Updated);
+    assert_eq!(fs::read_to_string(&protocol).unwrap(), project::protocol_text());
 }
 
 #[test]

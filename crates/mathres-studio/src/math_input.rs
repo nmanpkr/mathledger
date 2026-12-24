@@ -305,7 +305,7 @@ pub fn edit(
                         });
                         let mut cache = cache.lock().unwrap_or_else(|error| error.into_inner());
                         cache.begin_frame();
-                        let mut renderer = Renderer { cache: &mut cache, size: 16.0, click: None, title: &|_| None };
+                        let mut renderer = Renderer { cache: &mut cache, size: 16.0, click: None, title: &|_| None, images: None };
                         renderer.show(ui, &format!("$$\n{}\n$$", draft.tex));
                         true
                     }
@@ -363,7 +363,7 @@ pub fn edit(
                 let clicked = ui
                     .horizontal_wrapped(|ui| {
                         let clicked = ui.button(label).clicked();
-                        let mut renderer = Renderer { cache: &mut cache, size: 14.0, click: None, title: &|_| None };
+                        let mut renderer = Renderer { cache: &mut cache, size: 14.0, click: None, title: &|_| None, images: None };
                         renderer.show(ui, &format!("$$\n{tex}\n$$"));
                         clicked
                     })

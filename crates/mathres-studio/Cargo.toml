@@ -16,7 +16,7 @@ serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "x11", "wayland", "accesskit"] }
-egui_extras = { version = "0.38" }
+egui_extras = { version = "0.38", features = ["file", "image", "svg"] }
 egui_dock = { version = "0.23", features = ["serde"] }
 pulldown-cmark = { version = "0.13", default-features = false }
 ratex-parser = "0.1.16"
@@ -26,7 +26,7 @@ ratex-types = "0.1.16"
 ratex-katex-fonts = "0.1.16"
 rfd = "0.18"
 tempfile = "3"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

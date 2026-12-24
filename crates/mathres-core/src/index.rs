@@ -147,9 +147,17 @@ pub fn parse_file(p: &Project, key: &[u8], rel: &str) -> Option<Parsed> {
         FileKind::Source => {
             let name = rel.rsplit('/').next().unwrap_or(rel);
             if name.ends_with(".lean") {
-                let text = fsx::read_text(&path, fsx::MAX_TEXT_BYTES).unwrap_or_default();
-                out.hash = fsx::hash(text.as_bytes());
-                Body::Source { symbols: Some(lean::scan(&text)) }
+                match fsx::read_text(&path, fsx::MAX_TEXT_BYTES) {
+                    Ok(text) => {
+                        out.hash = fsx::hash(text.as_bytes());
+                        Body::Source { symbols: Some(lean::scan(&text)) }
+                    }
+                    // Too large or not UTF-8: still fingerprint it, without listing declarations.
+                    Err(_) => {
+                        out.hash = fsx::hash_file(&path).unwrap_or_default();
+                        Body::Source { symbols: None }
+                    }
+                }
             } else {
                 if matches!(name, "lean-toolchain" | "lakefile.toml" | "lake-manifest.json") {
                     out.hash = fsx::hash_file(&path).unwrap_or_default();

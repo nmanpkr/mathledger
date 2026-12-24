@@ -27,6 +27,8 @@ machine-readable output and `--help` for all options of a command.
 | `schema [KIND] [--out DIR]` | JSON Schemas |
 | `migrate` | Upgrade an older project; originals are kept |
 | `agents` | Install or refresh the section in `AGENTS.md` |
+| `doc list / mark / unmark` | Documents and diagrams listed first in the app. `mark PATH… [--diagram] [--title T] [--note N] [--tag X]`; `list [--diagrams] [--marked]`. Files are never changed |
+| `notation list [QUERY] / add NAME TEX / remove NAME` | Project notation. `add` takes `--aliases "a, b"` and `--record ID`, and replaces an entry with the same name |
 
 Exit codes: 0 success, 1 problems found by the check, 2 the command failed or was invalid, 3 approval needed (`verify` without `--yes`).
 

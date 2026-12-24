@@ -5,6 +5,7 @@ mod agent_queue;
 mod app;
 mod browser;
 mod checkpoint_view;
+mod docs_view;
 mod editor;
 mod graph_view;
 mod markdown;

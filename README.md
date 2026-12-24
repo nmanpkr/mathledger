@@ -7,6 +7,10 @@ tasks, experiments and Lean verification, stored as small text files next to you
 - **Files are the source of truth.** External agents and scripts take part by reading and writing JSON and Markdown. They never need the window to be open.
 - **Same records for people and agents.** Everything an agent can write has a form in the application.
 - **Verification is earned.** Formal status is derived from Lean runs on your machine; writing "verified" in a file has no effect.
+- **Your notes, readable.** Markdown notes render with math and images. A Documents view and a Diagrams view list the files
+  you or an agent mark, and project notation explains symbols on demand.
+- **Built for long material.** Files with millions of lines, such as large Lean developments, stream from disk and open read-only,
+  with go-to-line and background search.
 
 ![Dependency graph](docs/images/graph.png)
 
@@ -62,6 +66,13 @@ outputs and installed packages are always skipped.
 
 Commit `project.mathres` and `.mathres/` to version control and ignore `.mathres/cache/`.
 
+### Let an AI agent set it up
+
+To bring an existing research repository into MathLedger, give an AI coding agent the prompt in
+[docs/SETUP_PROMPT.md](docs/SETUP_PROMPT.md). It initializes the project, surveys your files, shows you a plan, and then
+records definitions, results, open questions, failed approaches, experiments, tasks, documents, diagrams and notation,
+following the rules in `AGENTS.md`. It never marks anything as formally verified and does not change your own files.
+
 ## Documentation
 
 | | |
@@ -69,6 +80,7 @@ Commit `project.mathres` and `.mathres/` to version control and ignore `.mathres
 | [User guide](docs/USER_GUIDE.md) | The tabs, editing, conflicts, shortcuts |
 | [Working with AI agents](docs/AI_INTEROPERABILITY.md) | How an agent joins in, with minimal token use |
 | [Example AGENTS.md](docs/AGENTS.example.md) | Ready to copy |
+| [Setup prompt](docs/SETUP_PROMPT.md) | For an AI agent to set up a project and record existing work |
 | [Command line](docs/CLI.md) | `mathres` reference |
 | [File formats](docs/SCHEMAS.md) | Records and [JSON Schemas](docs/schemas) |
 | [Architecture](docs/ARCHITECTURE.md) | Crates, data flow, security, measured performance |

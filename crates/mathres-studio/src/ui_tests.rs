@@ -686,3 +686,162 @@ fn large_project_frame_times() {
     }
     shot(&mut h, "Large");
 }
+
+#[test]
+fn large_files_are_streamed_read_only_and_can_be_searched() {
+    let (t, mut h) = demo();
+    // About 11 MB, above the default 8 MB threshold.
+    let mut text = String::with_capacity(12 << 20);
+    for i in 0..300_000 {
+        text += &format!("theorem big_{i} : True := trivial\n");
+    }
+    std::fs::create_dir_all(t.path().join("big")).unwrap();
+    std::fs::write(t.path().join("big/Huge.lean"), &text).unwrap();
+    let rel = "big/Huge.lean".to_string();
+    act(&mut h, Act::Source(rel.clone(), None));
+    let t0 = Instant::now();
+    while h.query_by_label_contains("streaming (auto)").is_none() || h.query_by_label("Line 1").is_none() {
+        assert!(t0.elapsed() < Duration::from_secs(20), "streamed view did not appear");
+        std::thread::sleep(Duration::from_millis(20));
+        h.step();
+    }
+    assert!(h.query_by_label("Load whole").is_some());
+    // Find streams through the file in the background and moves to the match.
+    h.get_by_label("Find").focus();
+    h.event(eframe::egui::Event::Text("big_250000 ".into()));
+    h.run_steps(2);
+    h.get_by_label("Next").click();
+    let t0 = Instant::now();
+    while h.query_by_label("Line 250001").is_none() {
+        assert!(t0.elapsed() < Duration::from_secs(20), "search did not reach the match");
+        std::thread::sleep(Duration::from_millis(20));
+        h.step();
+    }
+    // Edit two lines in place and save: the rest is streamed, and the old version is kept.
+    h.get_by_label("Edit lines").click();
+    h.run_steps(3);
+    let editor = h.get_by_role(eframe::egui::accesskit::Role::MultilineTextInput);
+    editor.focus();
+    h.run_steps(1);
+    h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::A);
+    h.event(eframe::egui::Event::Text("theorem edited : True := trivial\ntheorem inserted : True := trivial".into()));
+    h.run_steps(2);
+    h.get_by_label("Apply").click();
+    h.run_steps(2);
+    assert!(h.query_by_label_contains("1 line changed").is_some());
+    h.get_by_label("Save").click();
+    h.run_steps(3);
+    let saved = std::fs::read_to_string(t.path().join(&rel)).unwrap();
+    let want = text.replacen("theorem big_250000 : True := trivial\n", "theorem edited : True := trivial\ntheorem inserted : True := trivial\n", 1);
+    assert!(saved == want, "only the edited line changed");
+    assert!(!t.path().join(".mathres/cache/backups/Huge.lean").exists(), "no backup copy");
+    let text = saved;
+    // The text editor does not load it, and nothing was written.
+    act(&mut h, Act::Open(Tab::Doc(rel.clone())));
+    assert!(h.query_by_label("View streamed").is_some());
+    assert!(!h.state().session.as_ref().unwrap().docs.contains_key(&rel));
+    assert_eq!(std::fs::read_to_string(t.path().join(&rel)).unwrap(), text);
+}
+
+#[test]
+fn documents_and_diagrams_can_be_marked_listed_and_rendered() {
+    let (t, mut h) = demo();
+    std::fs::create_dir_all(t.path().join("docs/img")).unwrap();
+    std::fs::write(t.path().join("docs/survey.md"), "# Survey of the corridor\n\nThe bound $|x| \\le t^2$ holds.\n\n![Figure](img/fig.png)\n").unwrap();
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/images/graph.png"), t.path().join("docs/img/fig.png")).unwrap();
+    {
+        let s = h.state_mut().session.as_mut().unwrap();
+        mathres_core::documents::mark(&mut s.p, &["docs/survey.md".into()], mathres_core::model::DocKind::Document, "", "read first", &[]).unwrap();
+        mathres_core::documents::mark(&mut s.p, &["docs/img/fig.png".into()], mathres_core::model::DocKind::Diagram, "Corridor figure", "", &["corridor".into()]).unwrap();
+    }
+    act(&mut h, Act::Open(Tab::Documents));
+    wait_for(&mut h, |h| h.query_by_label("Survey of the corridor").is_some());
+    shot(&mut h, "documents");
+    act(&mut h, Act::Open(Tab::Diagrams));
+    wait_for(&mut h, |h| h.query_by_label_contains("Corridor figure").is_some());
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(25));
+        h.step();
+    }
+    shot(&mut h, "diagrams");
+    // The note opens rendered: its text has no raw dollar signs or image syntax.
+    act(&mut h, Act::Source("docs/survey.md".into(), None));
+    h.run_steps(8);
+    assert!(h.query_by_label("Rendered").is_some());
+    assert!(h.query_by_label_contains("![Figure]").is_none());
+    shot(&mut h, "rendered-note");
+    let m = std::fs::read_to_string(t.path().join("project.mathres")).unwrap();
+    assert!(m.contains("\"kind\": \"diagram\"") && m.contains("read first"));
+    assert_eq!(std::fs::read_to_string(t.path().join("docs/survey.md")).unwrap().lines().next(), Some("# Survey of the corridor"));
+}
+
+#[test]
+fn launch_screen_shows_recent_projects_as_cards() {
+    let (t, h) = demo();
+    drop(h);
+    mathres_core::project::remember(t.path());
+    let mut h = start(None);
+    h.run_steps(4);
+    let title = mathres_core::project::peek_title(t.path()).unwrap();
+    assert!(h.query_all_by_label(&format!("Open {title}")).next().is_some());
+    shot(&mut h, "launch-cards");
+}
+
+
+#[test]
+fn image_uris_suit_the_file_loader() {
+    use crate::mathview::file_uri;
+    if cfg!(windows) {
+        assert_eq!(file_uri(Path::new(r"\\?\E:\p\a b.png")), "file:///E:/p/a b.png");
+        assert_eq!(file_uri(Path::new(r"C:\p\f.svg")), "file:///C:/p/f.svg");
+        assert_eq!(file_uri(Path::new(r"\\?\UNC\srv\share\f.png")), "file://srv/share/f.png");
+        assert_eq!(file_uri(Path::new(r"\\srv\share\f.png")), "file://srv/share/f.png");
+    } else {
+        assert_eq!(file_uri(Path::new("/home/u/f.png")), "file:///home/u/f.png");
+    }
+}
+
+#[test]
+fn a_very_long_proof_shows_its_beginning_in_the_inspector() {
+    let (t, mut h) = demo();
+    let id = h.state().session.as_ref().unwrap().ix.nodes().next().unwrap().id.clone();
+    let rel = format!(".mathres/proofs/{id}.md");
+    let para = "We bound the term $\\sum_{k} a_k$ by the previous step. ".repeat(20) + "\n\n";
+    std::fs::write(t.path().join(&rel), para.repeat(3 * 1024 * 1024 / para.len())).unwrap();
+    let t0 = Instant::now();
+    while h.state().session.as_ref().unwrap().ix.docs.get(&rel).is_none_or(|d| d.text.len() < 1 << 20) {
+        assert!(t0.elapsed() < Duration::from_secs(20), "proof was not indexed");
+        std::thread::sleep(Duration::from_millis(20));
+        h.step();
+    }
+    act(&mut h, Act::Select(id));
+    h.get_by_label("Proof").click();
+    h.run_steps(4);
+    let start = Instant::now();
+    h.run_steps(10);
+    assert!(h.query_by_label_contains("Showing the first").is_some());
+    assert!(start.elapsed() < Duration::from_secs(10), "ten frames took {:?}", start.elapsed());
+}
+
+fn wait_for(h: &mut Harness<'static, App>, ok: impl Fn(&Harness<'static, App>) -> bool) {
+    let t0 = Instant::now();
+    while !ok(h) {
+        assert!(t0.elapsed() < Duration::from_secs(20), "timed out");
+        std::thread::sleep(Duration::from_millis(20));
+        h.step();
+    }
+}
+
+#[test]
+fn closing_a_tab_returns_to_the_previously_viewed_one() {
+    let (_t, mut h) = demo();
+    act(&mut h, Act::Open(Tab::Documents));
+    act(&mut h, Act::Open(Tab::Diagrams));
+    act(&mut h, Act::Open(Tab::Documents));
+    h.run_steps(2);
+    act(&mut h, Act::Open(Tab::Tasks));
+    h.run_steps(2);
+    act(&mut h, Act::CloseTab(Tab::Tasks));
+    h.run_steps(3);
+    assert_eq!(h.state_mut().active_tab(), Some(Tab::Documents));
+}
