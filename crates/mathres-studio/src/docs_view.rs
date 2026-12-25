@@ -246,11 +246,16 @@ pub fn diagrams(cx: &mut Cx, ui: &mut Ui) {
             if rows.is_empty() && group == Group::Marked {
                 ui.weak("No marked diagrams yet. Use ☆ on an image, + Add diagrams…, or `mathres doc mark PATH --diagram`.");
             }
-            ui.horizontal_wrapped(|ui| {
-                for i in rows.into_iter().take(400) {
-                    card(cx, ui, i, kind);
-                }
-            });
+            // Fixed-width cards in rows that fit the view (a frame cannot wrap once it has started drawing).
+            let per_row = ((ui.available_width() + 8.0) / (220.0 + 12.0 + 8.0)).floor().max(1.0) as usize;
+            let rows: Vec<&Item> = rows.into_iter().take(400).collect();
+            for chunk in rows.chunks(per_row) {
+                ui.horizontal_top(|ui| {
+                    for i in chunk {
+                        card(cx, ui, i, kind);
+                    }
+                });
+            }
         }
         if st.show_other {
             let rows: Vec<&Item> = items.iter().filter(|i| i.group == Group::Other && matches(i, &st.filter)).collect();
@@ -379,6 +384,9 @@ pub fn image_tab(cx: &mut Cx, ui: &mut Ui, rel: &str) {
     } else if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
     }
-    image.paint_at(&ui.new_child(egui::UiBuilder::new().max_rect(rect)), shown);
+    // Clip to the tab so a zoomed or panned image never draws over the rest of the app.
+    let mut canvas = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    canvas.set_clip_rect(rect.intersect(ui.clip_rect()));
+    image.paint_at(&canvas, shown);
     ui.data_mut(|d| d.insert_temp(vid, (zoom, pan)));
 }

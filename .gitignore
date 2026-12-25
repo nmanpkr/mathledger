@@ -1,3 +1,5 @@
 /target
 **/.mathres/cache/
 /tools/
+/disk-cleanup-results.json
+/disk-cleanup-scan.json
