@@ -855,7 +855,7 @@ fn svg_text_and_embedded_document_graphics_render() {
     std::fs::create_dir_all(&assets).unwrap();
     image::RgbaImage::from_pixel(16, 16, image::Rgba([0, 255, 0, 255])).save(assets.join("figure.png")).unwrap();
     std::fs::write(assets.join("labels.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg" width="220" height="60">
-        <text x="5" y="35" font-family="sans-serif" font-size="24" fill="red">Diagram labels</text>
+        <text x="5" y="35" font-family="Arial, DejaVu Sans, sans-serif" font-size="24" fill="red">Diagram labels</text>
     </svg>"#).unwrap();
     std::fs::write(temp.path().join("docs/graphics.md"),
         "# Embedded graphics\n\n![Raster](assets/figure.png)\n\n![SVG labels](assets/labels.svg)\n").unwrap();
