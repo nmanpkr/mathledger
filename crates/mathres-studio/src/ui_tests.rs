@@ -845,3 +845,42 @@ fn closing_a_tab_returns_to_the_previously_viewed_one() {
     h.run_steps(3);
     assert_eq!(h.state_mut().active_tab(), Some(Tab::Documents));
 }
+
+#[test]
+fn svg_text_and_embedded_document_graphics_render() {
+    use eframe::egui::{epaint::Primitive, load::ImagePoll, Color32};
+
+    let (temp, mut h) = demo();
+    let assets = temp.path().join("docs/assets");
+    std::fs::create_dir_all(&assets).unwrap();
+    image::RgbaImage::from_pixel(16, 16, image::Rgba([0, 255, 0, 255])).save(assets.join("figure.png")).unwrap();
+    std::fs::write(assets.join("labels.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg" width="220" height="60">
+        <text x="5" y="35" font-family="sans-serif" font-size="24" fill="red">Diagram labels</text>
+    </svg>"#).unwrap();
+    std::fs::write(temp.path().join("docs/graphics.md"),
+        "# Embedded graphics\n\n![Raster](assets/figure.png)\n\n![SVG labels](assets/labels.svg)\n").unwrap();
+    let raster_uri = crate::mathview::file_uri(&assets.join("figure.png"));
+    let svg_uri = crate::mathview::file_uri(&assets.join("labels.svg"));
+    let draws_image = |h: &H, uri: &str| {
+        let textures = h.ctx.tex_manager();
+        let textures = textures.read();
+        h.ctx.tessellate(h.output().shapes.clone(), h.output().pixels_per_point)
+            .iter().any(|primitive| match &primitive.primitive {
+                Primitive::Mesh(mesh) => textures.meta(mesh.texture_id).is_some_and(|meta| meta.name == uri),
+                _ => false,
+            })
+    };
+
+    act(&mut h, Act::Source("docs/graphics.md".into(), None));
+    wait_for(&mut h, |h| draws_image(h, &raster_uri) && draws_image(h, &svg_uri));
+    assert!(h.query_by_label("Rendered").is_some());
+    // A successfully loaded texture can still be blank when SVG text support is disabled.
+    let ImagePoll::Ready { image } = h.ctx.try_load_image(&svg_uri, Default::default()).unwrap() else {
+        panic!("The embedded SVG must already be loaded");
+    };
+    assert!(image.pixels().iter().filter(|pixel| **pixel == Color32::RED).count() > 20,
+        "SVG text must produce visible red pixels");
+
+    act(&mut h, Act::Source("docs/assets/labels.svg".into(), None));
+    wait_for(&mut h, |h| draws_image(h, &svg_uri));
+}

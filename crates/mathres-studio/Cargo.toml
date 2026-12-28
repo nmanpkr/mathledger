@@ -16,7 +16,7 @@ serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "x11", "wayland", "accesskit"] }
-egui_extras = { version = "0.38", features = ["file", "image", "svg"] }
+egui_extras = { version = "0.38", features = ["file", "image", "svg", "svg_text"] }
 egui_dock = { version = "0.23", features = ["serde"] }
 pulldown-cmark = { version = "0.13", default-features = false }
 ratex-parser = "0.1.16"
